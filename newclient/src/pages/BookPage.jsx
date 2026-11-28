@@ -15,6 +15,7 @@ import { BRONZE_BORDER, BRONZE_COLOR } from '../components/themeconstants';
 
 // --- Import Sub-Components ---
 import Breadcrumbs from '../components/Breadcrumbs';
+import MediaTitleHeading from '../components/MediaTitleHeading';
 import ItemSummaryDisplay from '../components/ItemSummaryDisplay';
 import WrongfullyConvictedList from '../components/WrongfullyConvictedList';
 import OtherInvolvedPersonsList from '../components/OtherInvolvedPersonsList';
@@ -253,14 +254,10 @@ function BookPage() {
             {/* === BLOCK 1: Core Details & Summary === */}
             <div className="flex flex-col items-center justify-start px-4 md:px-8 pt-16 pb-8">
                 <div className="w-full max-w-6xl mx-auto">
-                    <h1 className={`text-4xl md:text-5xl ${BRONZE_COLOR} mb-4 text-center font-serif font-bold tracking-wider uppercase`}>
-                        {workData.title}
-                    </h1>
-                    {(workData.bookPurchaseDetails?.subtitle || workData.bookPurchaseDetails?.subtitle_api) && (
-                        <h2 className="text-2xl text-gray-400 mb-4 text-center font-serif">
-                            {workData.bookPurchaseDetails.subtitle || workData.bookPurchaseDetails.subtitle_api}
-                        </h2>
-                    )}
+                    <MediaTitleHeading
+                        title={workData.title}
+                        subtitle={workData.bookPurchaseDetails?.subtitle || workData.bookPurchaseDetails?.subtitle_api}
+                    />
                     <p className="text-center text-lg text-gray-400 mb-12">
                         {getMediaTypeIcon(workData.workType)} {pageType}
                     </p>

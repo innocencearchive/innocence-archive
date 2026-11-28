@@ -15,6 +15,7 @@ import { BRONZE_BORDER, BRONZE_COLOR } from '../components/themeconstants';
 
 // --- Import Sub-Components ---
 import Breadcrumbs from '../components/Breadcrumbs';
+import MediaTitleHeading from '../components/MediaTitleHeading';
 import ItemDetails from '../components/ItemDetails';
 import ItemSummaryDisplay from '../components/ItemSummaryDisplay';
 import WrongfullyConvictedList from '../components/WrongfullyConvictedList';
@@ -225,9 +226,7 @@ function MediaItemPage() {
             {/* === BLOCK 1: Summary / Details === */}
              <div className="flex flex-col items-center justify-start px-4 md:px-8 pt-16 pb-8">
                 <div className="w-full">
-                    <h1 className={`text-4xl md:text-5xl ${BRONZE_COLOR} mb-2 text-center font-serif font-bold tracking-wider uppercase`}>
-                        {itemTitle}
-                    </h1>
+                    <MediaTitleHeading title={itemTitle} className="mb-2" />
                     <p className="text-center text-lg text-gray-400 mb-12">
                         {getMediaTypeIcon(itemData.itemMediaType)} {formattedType}
                         {parentWork && (

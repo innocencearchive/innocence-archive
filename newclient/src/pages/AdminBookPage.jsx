@@ -11,6 +11,7 @@ import {
   BookOpen,
   Search,
   Compass,
+  PlusCircle,
   Save,
   XCircle,
   AlertTriangle,
@@ -216,7 +217,11 @@ function AdminBookPage() {
           <BookOpen size={28} className={`mr-3 ${BRONZE_COLOR}`} />
           <div>
             <h1 className={`text-2xl md:text-3xl font-semibold ${BRONZE_COLOR}`}>
-              {mode === 'search' ? 'Books Ingest & Discovery (Google Books)' : `Review & Add Book: ${bookData.title}`}
+              {mode === 'search'
+                ? 'Books Ingest & Discovery (Google Books)'
+                : bookData.title
+                  ? `Review & Add Book: ${bookData.title}`
+                  : 'Add Book Manually'}
             </h1>
             <p className="text-xs text-gray-400 mt-0.5">
               Search Google Books by title, author, or ISBN, or discover newly published wrongful-conviction books not yet in your archive.
@@ -263,6 +268,26 @@ function AdminBookPage() {
                   {discovering ? <Loader2 className="animate-spin h-4 w-4 mr-1.5" /> : <Compass size={17} className="mr-1.5" />}
                   Discover New Books
                 </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const cleaned = searchTerm.trim();
+                    const isIsbn = /^(?:97[89])?[\d-]{9,16}[\dXx]$/.test(cleaned);
+                    setBookData({
+                      ...EMPTY_BOOK,
+                      title: isIsbn ? '' : cleaned,
+                      externalId: isIsbn ? cleaned.replace(/-/g, '') : '',
+                    });
+                    setLinkedIndividuals([]);
+                    setError(null);
+                    setSuccessMessage(null);
+                    setMode('review');
+                  }}
+                  className="py-2.5 px-4 bg-gray-700 hover:bg-gray-600 text-gray-100 font-semibold rounded-md flex items-center text-sm border border-gray-600"
+                >
+                  <PlusCircle size={17} className="mr-1.5" />
+                  Add Manually
+                </button>
               </div>
             </form>
 
@@ -294,18 +319,57 @@ function AdminBookPage() {
                       )}
                       <div className="flex-1 min-w-0 space-y-1">
                         <div className="flex flex-wrap items-center gap-2">
-                          <span className="font-semibold text-amber-300 text-sm">
-                            {b.title}
-                            {b.publishedYear ? ` (${b.publishedYear})` : ''}
-                          </span>
+                          {b.previewLink ? (
+                            <a
+                              href={b.previewLink}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="font-semibold text-amber-300 hover:text-amber-200 hover:underline text-sm inline-flex items-center gap-1"
+                            >
+                              {b.title}
+                              {b.publishedYear ? ` (${b.publishedYear})` : ''}
+                              <ExternalLink size={12} className="shrink-0 opacity-75" />
+                            </a>
+                          ) : (
+                            <span className="font-semibold text-amber-300 text-sm">
+                              {b.title}
+                              {b.publishedYear ? ` (${b.publishedYear})` : ''}
+                            </span>
+                          )}
                           {b.alreadyInDb && (
                             <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-emerald-900/70 text-emerald-200 border border-emerald-700">
                               Already in Archive (#{b.existingWorkId})
                             </span>
                           )}
                         </div>
-                        {b.authors && <p className="text-xs text-gray-300">By {b.authors}</p>}
+                        {b.subtitle && <p className="text-xs text-gray-300 italic">{b.subtitle}</p>}
+                        <p className="text-xs text-gray-300">
+                          {b.authors ? `By ${b.authors}` : 'Author unknown'}
+                          {b.publisher ? ` · ${b.publisher}` : ''}
+                          {b.isbn13 ? ` · ISBN: ${b.isbn13}` : ''}
+                        </p>
                         {b.description && <p className="text-xs text-gray-400 line-clamp-2">{b.description}</p>}
+                        <div className="flex flex-wrap items-center gap-3 pt-1 text-[11px]">
+                          {b.previewLink && (
+                            <a
+                              href={b.previewLink}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1 text-sky-400 hover:text-sky-300 hover:underline"
+                            >
+                              <ExternalLink size={11} />
+                              {b.sourceCatalog === 'Open Library' ? 'View on Open Library' : 'Preview on Google Books'}
+                            </a>
+                          )}
+                          <a
+                            href={`https://www.amazon.com/s?k=${encodeURIComponent(b.isbn13 || `${b.title} ${b.authors || ''}`.trim())}`}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1 text-amber-400 hover:text-amber-300 hover:underline"
+                          >
+                            <ExternalLink size={11} /> Check on Amazon
+                          </a>
+                        </div>
                       </div>
                       <button
                         type="button"

@@ -60,8 +60,9 @@
   - [ ] Review and verify daily staged episodes from *Wrongful Conviction* in `/admin`.
   - [ ] Activate *Undisclosed* and *In the Dark* in `scripts/podcast_pipeline/feeds.json` when ready.
   - [ ] Evaluate and add leads from `docs/media/new podcasts.txt` (*Dead Man Talking*, *Exoneration Nation*, *If Emmett Was Alive Today*, *Murderville* S2).
-- [ ] **Films & Documentaries**:
+- [ ] **Films, Documentaries & Video Media**:
   - [ ] Review and add leads from `docs/media/new_films.txt` (TCADP list, NYT videos, TED talks) via `/admin/film/add`.
+  - [ ] **YouTube Data API v3 Integration (`YOUTUBE_API_KEY`)**: Add a YouTube video search & ingest tab/mode in `/admin/film/add` to import TED talks, NYT Op-Docs, Innocence Project videos, court clips, and YouTube documentaries with thumbnails, channel metadata, and links.
 - [ ] **Organizations**:
   - [ ] Review `docs/organizations/` for gaps across innocence projects, legal advocacy, post-exoneration support, policy reform, and university clinics, and add via `/admin`.
 - [ ] **Expanded Individuals (Non-Formally-Exonerated Cases)**:
