@@ -2,7 +2,7 @@
 import React, { useState, useEffect } from 'react';
 import { useParams, useLocation, useNavigate }
 from 'react-router-dom';
-import { Search, Film, Save, XCircle, AlertTriangle, Loader2, Edit3, PlusSquare, ExternalLink } from 'lucide-react';
+import { Search, Film, Save, XCircle, AlertTriangle, Loader2, Edit3, PlusSquare, ExternalLink, Compass, User, X } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import apiClient from '../apiClient';
 import { BRONZE_COLOR, BRONZE_BORDER } from '../components/themeconstants';
@@ -21,7 +21,13 @@ function AdminFilmPage() {
 
   const [searchTerm, setSearchTerm] = useState('');
   const [tmdbResults, setTmdbResults] = useState([]);
-  // No longer need selectedTmdbFilm state, as we'll fetch full details immediately
+  const [resultsHeading, setResultsHeading] = useState('TMDB Search Results');
+  const [discovering, setDiscovering] = useState(false);
+
+  // Individual linking typeahead
+  const [linkedIndividuals, setLinkedIndividuals] = useState([]);
+  const [indSearch, setIndSearch] = useState('');
+  const [indResults, setIndResults] = useState([]);
 
   const [filmData, setFilmData] = useState({
     title: '',
@@ -103,15 +109,14 @@ function AdminFilmPage() {
     setSuccessMessage(null);
 
     try {
-      console.log(`AdminFilmPage: Searching TMDB via backend for: ${searchTerm}`);
       const response = await apiClient.post('/admin/external-search/film', { query: searchTerm.trim() });
-      console.log('AdminFilmPage: Backend TMDB search response:', response.data);
       setTmdbResults(response.data || []);
+      setResultsHeading(`TMDB Search Results for "${searchTerm.trim()}"`);
 
       if (response.data && response.data.length === 0) {
         setSuccessMessage('No results found on TMDB for your query.');
       } else if (response.data && response.data.length > 0) {
-        setSuccessMessage(`${response.data.length} result(s) found. Select one to fetch full details.`);
+        setSuccessMessage(`${response.data.length} movie/TV result(s) found. Select one to fetch full details.`);
       }
     } catch (err) {
       console.error('AdminFilmPage: Error searching TMDB via backend:', err);
@@ -122,12 +127,51 @@ function AdminFilmPage() {
     }
   };
 
-  const handleSelectTmdbFilmAndFetchDetails = async (tmdbSearchResult) => {
-    console.log('AdminFilmPage: Selected TMDB Film from search:', tmdbSearchResult);
-    setIsFetchingDetails(true); // Specific loading for fetching details
+  const handleDiscoverFilms = async () => {
+    setDiscovering(true);
     setError(null);
     setSuccessMessage(null);
-    setFilmData({ // Reset film data before populating
+    setTmdbResults([]);
+    try {
+      const res = await apiClient.get('/admin/external-search/discover-films?hideExisting=true');
+      const items = res.data?.results || [];
+      setTmdbResults(items);
+      setResultsHeading('Discover: New Wrongful-Conviction Films & Series (Not Yet in DB)');
+      setSuccessMessage(
+        items.length > 0
+          ? `Found ${items.length} recent movie/series candidate(s) not yet in your archive.`
+          : 'No new unseen TMDB keyword matches found right now.'
+      );
+    } catch (err) {
+      setError(err.response?.data?.message || 'Failed to discover films/series from TMDB.');
+    } finally {
+      setDiscovering(false);
+    }
+  };
+
+  useEffect(() => {
+    const q = indSearch.trim();
+    if (q.length < 2) {
+      setIndResults([]);
+      return;
+    }
+    const t = setTimeout(async () => {
+      try {
+        const res = await apiClient.get(`/news/admin/search-individuals?q=${encodeURIComponent(q)}`);
+        setIndResults(res.data || []);
+      } catch {
+        setIndResults([]);
+      }
+    }, 250);
+    return () => clearTimeout(t);
+  }, [indSearch]);
+
+  const handleSelectTmdbFilmAndFetchDetails = async (tmdbSearchResult) => {
+    setIsFetchingDetails(true);
+    setError(null);
+    setSuccessMessage(null);
+    setLinkedIndividuals([]);
+    setFilmData({
         title: '', workType: 'FILM', creatorName: '', publicationOrReleaseYear: '',
         publisherOrNetwork: '', focusOrTheme: '', summaryNotes: '', imagePath: '',
         externalId: '', imdb_id: '', tagline: '', runtime: '', streaming_providers: []
@@ -136,21 +180,21 @@ function AdminFilmPage() {
 
     try {
       const tmdbIdToFetch = tmdbSearchResult.id;
-      console.log(`AdminFilmPage: Fetching full details for TMDB ID: ${tmdbIdToFetch}`);
-      // Call the new backend endpoint
-      const response = await apiClient.get(`/admin/external-search/film-details/${tmdbIdToFetch}`);
+      const mediaType = tmdbSearchResult.media_type === 'tv' ? 'tv' : 'movie';
+      const response = await apiClient.get(
+        `/admin/external-search/film-details/${tmdbIdToFetch}?mediaType=${mediaType}`
+      );
       const detailedData = response.data;
-      console.log('AdminFilmPage: Received full film details from backend:', detailedData);
 
       setFilmData({
         title: detailedData.title || '',
-        workType: 'FILM',
+        workType: detailedData.suggestedWorkType || (mediaType === 'tv' ? 'DOCUSERIES' : 'FILM'),
         creatorName: detailedData.director || '',
         publicationOrReleaseYear: detailedData.release_date ? detailedData.release_date.substring(0, 4) : '',
         publisherOrNetwork: Array.isArray(detailedData.production_companies) ? detailedData.production_companies.join(', ') : '',
-        focusOrTheme: Array.isArray(detailedData.genres) ? detailedData.genres.join(', ') : '', // Using genres for focusOrTheme
+        focusOrTheme: Array.isArray(detailedData.genres) ? detailedData.genres.join(', ') : '',
         summaryNotes: detailedData.overview || '',
-        imagePath: detailedData.poster_path || '', // Relative path
+        imagePath: detailedData.poster_path || '',
         externalId: detailedData.tmdb_id?.toString() || '',
         imdb_id: detailedData.imdb_id || '',
         tagline: detailedData.tagline || '',
@@ -201,6 +245,7 @@ function AdminFilmPage() {
       aiGenerated: false,
       verificationStatus: 'UNVERIFIED',
       streamingProviders: filmData.streaming_providers || [],
+      individualIds: linkedIndividuals.map((i) => i.id),
     };
 
     try {
@@ -268,58 +313,92 @@ function AdminFilmPage() {
     }
   };
 
-  const renderTmdbSearch = () => ( /* ... same as before ... */ <form onSubmit={handleTmdbSearch} className="mb-6">
-      <label htmlFor="tmdbSearch" className="block text-sm font-medium text-gray-300 mb-1">
-        Search Film Title or TMDB ID
-      </label>
-      <div className="flex space-x-2">
-        <input
-          type="text"
-          id="tmdbSearch"
-          value={searchTerm}
-          onChange={(e) => setSearchTerm(e.target.value)}
-          placeholder="e.g., The Shawshank Redemption or 278"
-          className="flex-grow p-2.5 bg-gray-700 border border-gray-600 rounded-md text-white focus:outline-none focus:ring-2 focus:ring-amber-500"
-        />
-        <button
-          type="submit"
-          disabled={isLoading}
-          className={`py-2.5 px-5 bg-amber-600 hover:bg-amber-700 text-white font-semibold rounded-md flex items-center justify-center disabled:opacity-50 ${BRONZE_BORDER} border-2`}
-        >
-          {isLoading ? <Loader2 className="animate-spin h-5 w-5" /> : <Search size={20} />}
-          <span className="ml-2 hidden sm:inline">Search TMDB</span>
-        </button>
-      </div>
-    </form>);
+  const renderTmdbSearch = () => (
+    <div className="mb-6 space-y-3">
+      <form onSubmit={handleTmdbSearch}>
+        <label htmlFor="tmdbSearch" className="block text-sm font-medium text-gray-300 mb-1">
+          Search Movie, Documentary, or Docuseries on TMDB
+        </label>
+        <div className="flex flex-wrap gap-2">
+          <input
+            type="text"
+            id="tmdbSearch"
+            value={searchTerm}
+            onChange={(e) => setSearchTerm(e.target.value)}
+            placeholder="e.g., Outcry, Making a Murderer, Just Mercy..."
+            className="flex-grow p-2.5 bg-gray-700 border border-gray-600 rounded-md text-white focus:outline-none focus:ring-2 focus:ring-amber-500"
+          />
+          <button
+            type="submit"
+            disabled={isLoading || discovering}
+            className={`py-2.5 px-4 bg-amber-600 hover:bg-amber-700 text-white font-semibold rounded-md flex items-center justify-center disabled:opacity-50 ${BRONZE_BORDER} border-2`}
+          >
+            {isLoading ? <Loader2 className="animate-spin h-4 w-4" /> : <Search size={18} />}
+            <span className="ml-2">Search TMDB</span>
+          </button>
+          <button
+            type="button"
+            disabled={isLoading || discovering}
+            onClick={handleDiscoverFilms}
+            className="py-2.5 px-4 bg-emerald-700 hover:bg-emerald-600 text-white font-semibold rounded-md flex items-center justify-center disabled:opacity-50 text-sm"
+          >
+            {discovering ? <Loader2 className="animate-spin h-4 w-4 mr-1.5" /> : <Compass size={17} className="mr-1.5" />}
+            Discover New Releases
+          </button>
+        </div>
+      </form>
+      <p className="text-xs text-gray-400">
+        Searches both Movies and TV/Docuseries. <strong>Discover New Releases</strong> scans TMDB wrongful-conviction &amp; exoneration keywords and hides titles already in your archive.
+      </p>
+    </div>
+  );
 
-  const renderTmdbResults = () => ( /* ... same as before, ensure poster_path is relative and construct full URL here if needed for display ... */ <div className="mt-6">
-      <h3 className="text-lg font-semibold text-gray-300 mb-2">TMDB Search Results:</h3>
-      {tmdbResults.length === 0 && !isLoading && !error && <p className="text-gray-400">No results found for "{searchTerm}", or waiting for search.</p>}
-      <ul className="space-y-3 max-h-96 overflow-y-auto pr-2">
-        {tmdbResults.map(film => (
-          <li key={film.id} className="p-3 bg-gray-700 rounded-md hover:bg-gray-600/70 transition-colors">
+  const renderTmdbResults = () => (
+    <div className="mt-6">
+      <h3 className="text-lg font-semibold text-gray-300 mb-2">{resultsHeading}:</h3>
+      {tmdbResults.length === 0 && !isLoading && !discovering && !error && (
+        <p className="text-gray-400">No results found.</p>
+      )}
+      <ul className="space-y-3 max-h-[520px] overflow-y-auto pr-2">
+        {tmdbResults.map((film) => (
+          <li key={`${film.media_type || 'movie'}-${film.id}`} className="p-3 bg-gray-700 rounded-md hover:bg-gray-600/70 transition-colors">
             <div className="flex items-start space-x-3">
-              {film.poster_path && (
+              {film.poster_path ? (
                 <img src={`${TMDB_IMAGE_BASE_URL}w92${film.poster_path}`} alt="" className="w-12 h-auto rounded flex-shrink-0 bg-gray-600" />
-              )}
-              {!film.poster_path && (
+              ) : (
                 <div className="w-12 h-[72px] rounded flex-shrink-0 bg-gray-600 flex items-center justify-center text-gray-400 text-xs"><Film size={24}/></div>
               )}
-              <div className="flex-grow">
-                <p className="font-semibold text-amber-400">{film.title} {film.release_date ? `(${film.release_date.substring(0,4)})` : ''}</p>
-                <p className="text-xs text-gray-400 line-clamp-2">{film.overview}</p>
+              <div className="flex-grow min-w-0">
+                <div className="flex flex-wrap items-center gap-2">
+                  <p className="font-semibold text-amber-400">
+                    {film.title} {film.release_date ? `(${film.release_date.substring(0, 4)})` : ''}
+                  </p>
+                  <span className={`px-1.5 py-0.5 rounded text-[10px] font-semibold uppercase ${
+                    film.media_type === 'tv' ? 'bg-purple-900/70 text-purple-200' : 'bg-sky-900/70 text-sky-200'
+                  }`}>
+                    {film.media_type === 'tv' ? 'TV / Docuseries' : 'Movie / Doc'}
+                  </span>
+                  {film.alreadyInDb && (
+                    <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-emerald-900/70 text-emerald-200 border border-emerald-700">
+                      Already in Archive (#{film.existingWorkId})
+                    </span>
+                  )}
+                </div>
+                <p className="text-xs text-gray-300 mt-1 line-clamp-2">{film.overview}</p>
               </div>
               <button
-                onClick={() => handleSelectTmdbFilmAndFetchDetails(film)} // Changed to new handler
-                className="py-1.5 px-3 bg-sky-600 hover:bg-sky-700 text-white text-sm font-medium rounded-md self-center flex-shrink-0"
+                type="button"
+                onClick={() => handleSelectTmdbFilmAndFetchDetails(film)}
+                className="py-1.5 px-3 bg-sky-600 hover:bg-sky-700 text-white text-xs font-medium rounded-md self-center flex-shrink-0"
               >
-                Select & Get Details
+                {film.alreadyInDb ? 'View / Re-import' : 'Select & Ingest'}
               </button>
             </div>
           </li>
         ))}
       </ul>
-    </div>);
+    </div>
+  );
 
   const renderFilmForm = () => (
     <form onSubmit={handleSaveFilm} className="space-y-4">
@@ -342,9 +421,20 @@ function AdminFilmPage() {
       )}
 
       {/* Form fields */}
-      <div>
-        <label htmlFor="title" className="block text-sm font-medium text-gray-300">Title</label>
-        <input type="text" name="title" id="title" value={filmData.title} onChange={handleInputChange} required className="mt-1 block w-full p-2 bg-gray-700 border border-gray-600 rounded-md text-white" />
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+        <div className="sm:col-span-2">
+          <label htmlFor="title" className="block text-sm font-medium text-gray-300">Title</label>
+          <input type="text" name="title" id="title" value={filmData.title} onChange={handleInputChange} required className="mt-1 block w-full p-2 bg-gray-700 border border-gray-600 rounded-md text-white" />
+        </div>
+        <div>
+          <label htmlFor="workType" className="block text-sm font-medium text-gray-300">Work Type</label>
+          <select name="workType" id="workType" value={filmData.workType} onChange={handleInputChange} className="mt-1 block w-full p-2 bg-gray-700 border border-gray-600 rounded-md text-white">
+            <option value="FILM">FILM</option>
+            <option value="DOCUMENTARY">DOCUMENTARY</option>
+            <option value="DOCUSERIES">DOCUSERIES</option>
+            <option value="TV_SERIES">TV_SERIES</option>
+          </select>
+        </div>
       </div>
       <div>
         <label htmlFor="tagline" className="block text-sm font-medium text-gray-300">Tagline</label>
@@ -389,25 +479,77 @@ function AdminFilmPage() {
         <input type="text" name="imdb_id_display" id="imdb_id_display" value={filmData.imdb_id} readOnly className="mt-1 block w-full p-2 bg-gray-600 border border-gray-500 rounded-md text-gray-400 cursor-not-allowed" />
       </div>
 
-      {/* Display Streaming Providers (Read-only for now) */}
+      {/* Link Featured Individuals */}
+      {mode === 'review_new_film' && (
+        <div className="p-3.5 bg-gray-900/60 border border-gray-700 rounded-md space-y-2">
+          <label className="block text-sm font-medium text-amber-300">
+            Link Featured Individuals (optional)
+          </label>
+          {linkedIndividuals.length > 0 && (
+            <div className="flex flex-wrap gap-1.5">
+              {linkedIndividuals.map((ind) => (
+                <span key={ind.id} className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-950/70 border border-amber-600/60 text-amber-200 text-xs">
+                  <User size={11} /> {ind.firstName} {ind.lastName}
+                  <button
+                    type="button"
+                    onClick={() => setLinkedIndividuals((prev) => prev.filter((x) => x.id !== ind.id))}
+                    className="ml-0.5 text-amber-400 hover:text-white"
+                  >
+                    <X size={11} />
+                  </button>
+                </span>
+              ))}
+            </div>
+          )}
+          <input
+            type="text"
+            value={indSearch}
+            onChange={(e) => setIndSearch(e.target.value)}
+            placeholder="Type an individual's name to link (e.g., Gregory Kelley)..."
+            className="w-full p-2 bg-gray-800 border border-gray-700 rounded text-xs text-white"
+          />
+          {indResults.length > 0 && (
+            <div className="max-h-32 overflow-y-auto divide-y divide-gray-800 bg-gray-800 border border-gray-700 rounded text-xs">
+              {indResults.map((hit) => (
+                <button
+                  key={hit.id}
+                  type="button"
+                  onClick={() => {
+                    if (!linkedIndividuals.some((x) => x.id === hit.id)) {
+                      setLinkedIndividuals((prev) => [...prev, hit]);
+                    }
+                    setIndSearch('');
+                    setIndResults([]);
+                  }}
+                  className="w-full text-left px-2.5 py-1.5 hover:bg-gray-700 text-gray-200 flex justify-between"
+                >
+                  <span>{hit.firstName} {hit.lastName}</span>
+                  <span className="text-gray-400">{hit.caseLocationState || ''}</span>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Display Streaming Providers */}
       {filmData.streaming_providers && filmData.streaming_providers.length > 0 && (
         <div className="mt-4">
-          <h4 className="text-md font-semibold text-gray-300 mb-2">Streaming Availability (from WatchMode):</h4>
+          <h4 className="text-md font-semibold text-gray-300 mb-2">Streaming Availability (from WatchMode — saved automatically):</h4>
           <ul className="space-y-1 text-xs list-disc list-inside pl-1 max-h-40 overflow-y-auto bg-gray-700 p-2 rounded">
-            {filmData.streaming_providers.map(provider => (
-              <li key={`${provider.source_id}-${provider.type}-${provider.web_url}`} className="text-gray-300">
-                <strong className="text-amber-400">{provider.name}</strong>: {provider.type}
+            {filmData.streaming_providers.map((provider, idx) => (
+              <li key={`${provider.source_id || idx}-${provider.type}-${provider.web_url}`} className="text-gray-300">
+                <strong className="text-amber-400">{provider.name || provider.providerName}</strong>: {provider.type || provider.streamingType}
                 {provider.price && ` ($${provider.price})`}
                 {provider.format && ` [${provider.format}]`}
-                {provider.web_url && (
-                  <a href={provider.web_url} target="_blank" rel="noopener noreferrer" className="ml-2 text-sky-400 hover:text-sky-300 underline">
+                {(provider.web_url || provider.url) && (
+                  <a href={provider.web_url || provider.url} target="_blank" rel="noopener noreferrer" className="ml-2 text-sky-400 hover:text-sky-300 underline">
                     <ExternalLink size={12} className="inline"/> Link
                   </a>
                 )}
               </li>
             ))}
           </ul>
-           <p className="text-xs text-gray-500 mt-1">Note: Streaming data is for review. Saving this data will be implemented next.</p>
         </div>
       )}
 

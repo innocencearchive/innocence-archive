@@ -150,8 +150,8 @@ function AdminDashboardPage() {
   const quickAddActions = [
     { name: 'Individual', icon: Users, path: '/admin/manage/individuals?action=add' },
     { name: 'Organization', icon: Building2, path: '/admin/manage/organizations?action=add' },
-    { name: 'Book', icon: BookOpen, path: '/admin/manage/mediaworks?workType=BOOK&action=add' },
-    { name: 'Film (TMDB)', icon: Film, path: '/admin/film/add' },
+    { name: 'Book (Google Books)', icon: BookOpen, path: '/admin/book/add' },
+    { name: 'Film / Series (TMDB)', icon: Film, path: '/admin/film/add' },
     { name: 'Podcast Series', icon: Radio, path: '/admin/manage/mediaworks?workType=PODCAST_SERIES&action=add' },
     { name: 'Media Item', icon: Mic, path: '/admin/manage/mediaitems?action=add' },
   ];

@@ -8,6 +8,7 @@ import {
   LayoutDashboard,
   FileSpreadsheet,
   Film,
+  BookOpen,
   Radio,
   ShieldCheck,
   Activity,
@@ -77,6 +78,12 @@ function AdminNavBar() {
           to: '/admin/film/add',
           icon: Film,
           active: location.pathname.startsWith('/admin/film'),
+        },
+        {
+          label: 'Books',
+          to: '/admin/book/add',
+          icon: BookOpen,
+          active: location.pathname.startsWith('/admin/book'),
         },
         {
           label: 'Podcasts',

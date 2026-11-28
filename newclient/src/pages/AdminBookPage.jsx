@@ -1,0 +1,514 @@
+// src/pages/AdminBookPage.jsx
+// Dedicated Book Ingest & Discovery Tool connected to Google Books API (/admin/book/add)
+// Supports:
+//   - Search Google Books by title, author, or ISBN (flags books already in archive)
+//   - Discover New Books (scans wrongful-conviction & exoneration queries sorted by newest, hiding existing titles)
+//   - Review, link featured Individuals, and save directly into MediaWork + BookPurchaseDetails + primary MediaItem
+
+import React, { useState, useEffect } from 'react';
+import { useNavigate } from 'react-router-dom';
+import {
+  BookOpen,
+  Search,
+  Compass,
+  Save,
+  XCircle,
+  AlertTriangle,
+  Loader2,
+  ExternalLink,
+  User,
+  X,
+  CheckCircle2,
+} from 'lucide-react';
+import apiClient from '../apiClient';
+import { BRONZE_COLOR, BRONZE_BORDER } from '../components/themeconstants';
+
+const EMPTY_BOOK = {
+  title: '',
+  subtitle: '',
+  creatorName: '',
+  publicationOrReleaseYear: '',
+  publisherOrNetwork: '',
+  focusOrTheme: '',
+  summaryNotes: '',
+  imagePath: '',
+  externalId: '',
+  sourceUrl: '',
+  pageCount: '',
+  googleBooksPreviewLink: '',
+  googleBooksWebReaderLink: '',
+  googleBooksBuyLink: '',
+  googleBooksCategories: [],
+};
+
+function AdminBookPage() {
+  const navigate = useNavigate();
+
+  const [mode, setMode] = useState('search'); // 'search' | 'review'
+  const [searchTerm, setSearchTerm] = useState('');
+  const [results, setResults] = useState([]);
+  const [resultsHeading, setResultsHeading] = useState('Google Books Search Results');
+  const [loading, setLoading] = useState(false);
+  const [discovering, setDiscovering] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState(null);
+  const [successMessage, setSuccessMessage] = useState(null);
+
+  const [bookData, setBookData] = useState(EMPTY_BOOK);
+
+  // Individual linker
+  const [linkedIndividuals, setLinkedIndividuals] = useState([]);
+  const [indSearch, setIndSearch] = useState('');
+  const [indResults, setIndResults] = useState([]);
+
+  useEffect(() => {
+    const q = indSearch.trim();
+    if (q.length < 2) {
+      setIndResults([]);
+      return;
+    }
+    const t = setTimeout(async () => {
+      try {
+        const res = await apiClient.get(`/news/admin/search-individuals?q=${encodeURIComponent(q)}`);
+        setIndResults(res.data || []);
+      } catch {
+        setIndResults([]);
+      }
+    }, 250);
+    return () => clearTimeout(t);
+  }, [indSearch]);
+
+  const handleSearchBooks = async (e) => {
+    e.preventDefault();
+    if (!searchTerm.trim()) {
+      setError('Enter a book title, author, or ISBN to search Google Books.');
+      return;
+    }
+    setLoading(true);
+    setError(null);
+    setSuccessMessage(null);
+    setResults([]);
+    try {
+      const res = await apiClient.post('/admin/external-search/books', { query: searchTerm.trim() });
+      const list = res.data || [];
+      setResults(list);
+      setResultsHeading(`Google Books Results for "${searchTerm.trim()}"`);
+      setSuccessMessage(
+        list.length > 0
+          ? `Found ${list.length} book(s). Select one to review and ingest.`
+          : 'No books found on Google Books for that query.'
+      );
+    } catch (err) {
+      setError(err.response?.data?.message || 'Failed to search Google Books.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleDiscoverBooks = async () => {
+    setDiscovering(true);
+    setError(null);
+    setSuccessMessage(null);
+    setResults([]);
+    try {
+      const res = await apiClient.get('/admin/external-search/discover-books?hideExisting=true');
+      const list = res.data?.results || [];
+      setResults(list);
+      setResultsHeading('Discover: New Wrongful-Conviction Books (Not Yet in Archive)');
+      setSuccessMessage(
+        list.length > 0
+          ? `Found ${list.length} book candidate(s) not yet in your archive (newest first).`
+          : 'No new unseen books found right now.'
+      );
+    } catch (err) {
+      setError(err.response?.data?.message || 'Failed to discover books from Google Books.');
+    } finally {
+      setDiscovering(false);
+    }
+  };
+
+  const handleSelectBook = (b) => {
+    setError(null);
+    setSuccessMessage(null);
+    setLinkedIndividuals([]);
+    setBookData({
+      title: b.title || '',
+      subtitle: b.subtitle || '',
+      creatorName: b.authors || '',
+      publicationOrReleaseYear: b.publishedYear ? String(b.publishedYear) : '',
+      publisherOrNetwork: b.publisher || '',
+      focusOrTheme: Array.isArray(b.categories) ? b.categories.join(', ') : '',
+      summaryNotes: b.description || '',
+      imagePath: b.thumbnail || '',
+      externalId: b.isbn13 || b.googleBooksId || '',
+      sourceUrl: b.previewLink || '',
+      pageCount: b.pageCount ? String(b.pageCount) : '',
+      googleBooksPreviewLink: b.previewLink || '',
+      googleBooksWebReaderLink: b.webReaderLink || '',
+      googleBooksBuyLink: b.buyLink || '',
+      googleBooksCategories: Array.isArray(b.categories) ? b.categories : [],
+    });
+    setMode('review');
+  };
+
+  const handleSaveBook = async (e) => {
+    e.preventDefault();
+    setSaving(true);
+    setError(null);
+    setSuccessMessage(null);
+
+    const payload = {
+      title: bookData.title,
+      workType: 'BOOK',
+      creatorName: bookData.creatorName,
+      publicationOrReleaseYear: bookData.publicationOrReleaseYear
+        ? parseInt(bookData.publicationOrReleaseYear, 10)
+        : null,
+      publisherOrNetwork: bookData.publisherOrNetwork,
+      focusOrTheme: bookData.focusOrTheme,
+      summaryNotes: bookData.summaryNotes,
+      imagePath: bookData.imagePath,
+      externalId: bookData.externalId,
+      sourceUrl: bookData.sourceUrl || bookData.googleBooksPreviewLink || null,
+      sourcingCredit: 'Book metadata sourced from Google Books.',
+      ingestionSource: 'admin_book_google_books',
+      aiGenerated: false,
+      verificationStatus: 'UNVERIFIED',
+      individualIds: linkedIndividuals.map((i) => i.id),
+      bookPurchaseDetails: {
+        subtitle: bookData.subtitle || null,
+        pageCount: bookData.pageCount ? parseInt(bookData.pageCount, 10) : null,
+        googleBooksPreviewLink: bookData.googleBooksPreviewLink || null,
+        googleBooksWebReaderLink: bookData.googleBooksWebReaderLink || null,
+        googleBooksBuyLink: bookData.googleBooksBuyLink || null,
+        googleBooksCategories: bookData.googleBooksCategories || [],
+      },
+    };
+
+    try {
+      const res = await apiClient.post('/admin/mediaworks', payload);
+      const saved = res.data;
+      setSuccessMessage(
+        `Book "${saved.title}" added to archive (ID #${saved.id})${
+          linkedIndividuals.length ? ` and linked to ${linkedIndividuals.length} individual(s)` : ''
+        }!`
+      );
+      setBookData(EMPTY_BOOK);
+      setLinkedIndividuals([]);
+      setMode('search');
+      // Mark as already in archive in the current list
+      setResults((prev) =>
+        prev.map((r) =>
+          r.title === saved.title ? { ...r, alreadyInDb: true, existingWorkId: saved.id } : r
+        )
+      );
+    } catch (err) {
+      setError(err.response?.data?.message || 'Failed to save book.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className="min-h-screen bg-gray-900 p-4 md:p-8 text-gray-200">
+      <div className="max-w-4xl mx-auto bg-gray-800 p-6 md:p-8 rounded-lg shadow-xl space-y-6">
+        <div className="flex items-center border-b border-gray-700 pb-3">
+          <BookOpen size={28} className={`mr-3 ${BRONZE_COLOR}`} />
+          <div>
+            <h1 className={`text-2xl md:text-3xl font-semibold ${BRONZE_COLOR}`}>
+              {mode === 'search' ? 'Books Ingest & Discovery (Google Books)' : `Review & Add Book: ${bookData.title}`}
+            </h1>
+            <p className="text-xs text-gray-400 mt-0.5">
+              Search Google Books by title, author, or ISBN, or discover newly published wrongful-conviction books not yet in your archive.
+            </p>
+          </div>
+        </div>
+
+        {error && (
+          <div className="p-3 bg-red-900/30 border border-red-700 text-red-300 rounded-md flex items-center text-sm">
+            <AlertTriangle size={18} className="mr-2 shrink-0" /> {error}
+          </div>
+        )}
+        {successMessage && !error && (
+          <div className="p-3 bg-emerald-950/60 border border-emerald-700 text-emerald-200 rounded-md flex items-center text-sm">
+            <CheckCircle2 size={18} className="mr-2 shrink-0" /> {successMessage}
+          </div>
+        )}
+
+        {mode === 'search' && (
+          <>
+            <form onSubmit={handleSearchBooks} className="space-y-3">
+              <div className="flex flex-wrap gap-2">
+                <input
+                  type="text"
+                  value={searchTerm}
+                  onChange={(e) => setSearchTerm(e.target.value)}
+                  placeholder="e.g., Just Mercy, The Sun Does Shine, or ISBN..."
+                  className="flex-grow p-2.5 bg-gray-700 border border-gray-600 rounded-md text-white text-sm focus:outline-none focus:ring-2 focus:ring-amber-500"
+                />
+                <button
+                  type="submit"
+                  disabled={loading || discovering}
+                  className={`py-2.5 px-4 bg-amber-600 hover:bg-amber-700 text-white font-semibold rounded-md flex items-center disabled:opacity-50 text-sm ${BRONZE_BORDER} border-2`}
+                >
+                  {loading ? <Loader2 className="animate-spin h-4 w-4 mr-1.5" /> : <Search size={17} className="mr-1.5" />}
+                  Search Google Books
+                </button>
+                <button
+                  type="button"
+                  disabled={loading || discovering}
+                  onClick={handleDiscoverBooks}
+                  className="py-2.5 px-4 bg-emerald-700 hover:bg-emerald-600 text-white font-semibold rounded-md flex items-center disabled:opacity-50 text-sm"
+                >
+                  {discovering ? <Loader2 className="animate-spin h-4 w-4 mr-1.5" /> : <Compass size={17} className="mr-1.5" />}
+                  Discover New Books
+                </button>
+              </div>
+            </form>
+
+            {(loading || discovering) && (
+              <div className="py-10 text-center">
+                <Loader2 className="animate-spin h-8 w-8 text-amber-500 mx-auto" />
+              </div>
+            )}
+
+            {!loading && !discovering && results.length > 0 && (
+              <div className="space-y-3">
+                <h2 className="text-base font-semibold text-gray-300">{resultsHeading}:</h2>
+                <ul className="space-y-3 max-h-[540px] overflow-y-auto pr-2">
+                  {results.map((b) => (
+                    <li
+                      key={b.googleBooksId}
+                      className="p-3.5 bg-gray-700/80 border border-gray-600/60 rounded-lg flex items-start gap-3.5 hover:bg-gray-700 transition-colors"
+                    >
+                      {b.thumbnail ? (
+                        <img
+                          src={b.thumbnail}
+                          alt=""
+                          className="w-12 h-18 object-cover rounded shrink-0 bg-gray-600"
+                        />
+                      ) : (
+                        <div className="w-12 h-16 rounded shrink-0 bg-gray-600 flex items-center justify-center text-gray-400">
+                          <BookOpen size={20} />
+                        </div>
+                      )}
+                      <div className="flex-1 min-w-0 space-y-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-semibold text-amber-300 text-sm">
+                            {b.title}
+                            {b.publishedYear ? ` (${b.publishedYear})` : ''}
+                          </span>
+                          {b.alreadyInDb && (
+                            <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-emerald-900/70 text-emerald-200 border border-emerald-700">
+                              Already in Archive (#{b.existingWorkId})
+                            </span>
+                          )}
+                        </div>
+                        {b.authors && <p className="text-xs text-gray-300">By {b.authors}</p>}
+                        {b.description && <p className="text-xs text-gray-400 line-clamp-2">{b.description}</p>}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => handleSelectBook(b)}
+                        className="py-1.5 px-3 bg-sky-600 hover:bg-sky-700 text-white text-xs font-medium rounded-md self-center shrink-0"
+                      >
+                        {b.alreadyInDb ? 'View / Re-import' : 'Select & Ingest'}
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+          </>
+        )}
+
+        {mode === 'review' && (
+          <form onSubmit={handleSaveBook} className="space-y-4">
+            {bookData.imagePath && (
+              <div className="flex justify-center">
+                <img src={bookData.imagePath} alt={bookData.title} className="h-44 rounded shadow-lg" />
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label className="block text-xs text-gray-400 mb-1">Title *</label>
+                <input
+                  type="text"
+                  required
+                  value={bookData.title}
+                  onChange={(e) => setBookData({ ...bookData, title: e.target.value })}
+                  className="w-full p-2 bg-gray-700 border border-gray-600 rounded text-sm text-white"
+                />
+              </div>
+              <div>
+                <label className="block text-xs text-gray-400 mb-1">Subtitle</label>
+                <input
+                  type="text"
+                  value={bookData.subtitle}
+                  onChange={(e) => setBookData({ ...bookData, subtitle: e.target.value })}
+                  className="w-full p-2 bg-gray-700 border border-gray-600 rounded text-sm text-white"
+                />
+              </div>
+              <div>
+                <label className="block text-xs text-gray-400 mb-1">Author(s)</label>
+                <input
+                  type="text"
+                  value={bookData.creatorName}
+                  onChange={(e) => setBookData({ ...bookData, creatorName: e.target.value })}
+                  className="w-full p-2 bg-gray-700 border border-gray-600 rounded text-sm text-white"
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs text-gray-400 mb-1">Year</label>
+                  <input
+                    type="number"
+                    value={bookData.publicationOrReleaseYear}
+                    onChange={(e) => setBookData({ ...bookData, publicationOrReleaseYear: e.target.value })}
+                    className="w-full p-2 bg-gray-700 border border-gray-600 rounded text-sm text-white"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs text-gray-400 mb-1">Pages</label>
+                  <input
+                    type="number"
+                    value={bookData.pageCount}
+                    onChange={(e) => setBookData({ ...bookData, pageCount: e.target.value })}
+                    className="w-full p-2 bg-gray-700 border border-gray-600 rounded text-sm text-white"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="block text-xs text-gray-400 mb-1">Publisher</label>
+                <input
+                  type="text"
+                  value={bookData.publisherOrNetwork}
+                  onChange={(e) => setBookData({ ...bookData, publisherOrNetwork: e.target.value })}
+                  className="w-full p-2 bg-gray-700 border border-gray-600 rounded text-sm text-white"
+                />
+              </div>
+              <div>
+                <label className="block text-xs text-gray-400 mb-1">ISBN / External ID</label>
+                <input
+                  type="text"
+                  value={bookData.externalId}
+                  onChange={(e) => setBookData({ ...bookData, externalId: e.target.value })}
+                  className="w-full p-2 bg-gray-700 border border-gray-600 rounded text-sm text-white"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs text-gray-400 mb-1">Summary / Description</label>
+              <textarea
+                rows={4}
+                value={bookData.summaryNotes}
+                onChange={(e) => setBookData({ ...bookData, summaryNotes: e.target.value })}
+                className="w-full p-2 bg-gray-700 border border-gray-600 rounded text-sm text-white"
+              />
+            </div>
+
+            {/* Link Featured Individuals */}
+            <div className="p-3.5 bg-gray-900/60 border border-gray-700 rounded-md space-y-2">
+              <label className="block text-xs font-semibold text-amber-300">
+                Link Featured Individuals (optional)
+              </label>
+              {linkedIndividuals.length > 0 && (
+                <div className="flex flex-wrap gap-1.5">
+                  {linkedIndividuals.map((ind) => (
+                    <span
+                      key={ind.id}
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-950/70 border border-amber-600/60 text-amber-200 text-xs"
+                    >
+                      <User size={11} /> {ind.firstName} {ind.lastName}
+                      <button
+                        type="button"
+                        onClick={() => setLinkedIndividuals((prev) => prev.filter((x) => x.id !== ind.id))}
+                        className="ml-0.5 text-amber-400 hover:text-white"
+                      >
+                        <X size={11} />
+                      </button>
+                    </span>
+                  ))}
+                </div>
+              )}
+              <input
+                type="text"
+                value={indSearch}
+                onChange={(e) => setIndSearch(e.target.value)}
+                placeholder="Type an individual's name to link (e.g., Anthony Ray Hinton)..."
+                className="w-full p-2 bg-gray-800 border border-gray-700 rounded text-xs text-white"
+              />
+              {indResults.length > 0 && (
+                <div className="max-h-32 overflow-y-auto divide-y divide-gray-800 bg-gray-800 border border-gray-700 rounded text-xs">
+                  {indResults.map((hit) => (
+                    <button
+                      key={hit.id}
+                      type="button"
+                      onClick={() => {
+                        if (!linkedIndividuals.some((x) => x.id === hit.id)) {
+                          setLinkedIndividuals((prev) => [...prev, hit]);
+                        }
+                        setIndSearch('');
+                        setIndResults([]);
+                      }}
+                      className="w-full text-left px-2.5 py-1.5 hover:bg-gray-700 text-gray-200 flex justify-between"
+                    >
+                      <span>{hit.firstName} {hit.lastName}</span>
+                      <span className="text-gray-400">{hit.caseLocationState || ''}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {bookData.googleBooksPreviewLink && (
+              <p className="text-xs text-gray-400">
+                Google Books Preview:{' '}
+                <a
+                  href={bookData.googleBooksPreviewLink}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="text-sky-400 hover:underline inline-flex items-center gap-1"
+                >
+                  Open Preview <ExternalLink size={11} />
+                </a>
+              </p>
+            )}
+
+            <div className="flex justify-end gap-3 pt-2">
+              <button
+                type="button"
+                onClick={() => setMode('search')}
+                className="py-2 px-4 border border-gray-600 hover:bg-gray-700 text-gray-300 text-sm font-medium rounded-md flex items-center"
+              >
+                <XCircle size={16} className="mr-1.5" /> Back to Results
+              </button>
+              <button
+                type="submit"
+                disabled={saving}
+                className={`py-2 px-4 bg-green-600 hover:bg-green-700 text-white text-sm font-semibold rounded-md flex items-center disabled:opacity-50 ${BRONZE_BORDER} border-2`}
+              >
+                {saving ? <Loader2 className="animate-spin h-4 w-4 mr-1.5" /> : <Save size={16} className="mr-1.5" />}
+                {saving ? 'Saving...' : 'Add Book to Archive'}
+              </button>
+            </div>
+          </form>
+        )}
+
+        <div className="pt-4 text-center border-t border-gray-700/60">
+          <button
+            type="button"
+            onClick={() => navigate('/admin')}
+            className="text-sm text-amber-500 hover:text-amber-400 hover:underline"
+          >
+            &larr; Back to Admin Dashboard
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export default AdminBookPage;

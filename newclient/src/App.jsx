@@ -24,7 +24,8 @@ import UntoldStoriesPage from './pages/UntoldStoriesPage';
 import AdminSettingsPage from './pages/AdminSettingsPage';
 import LoginPage from './pages/LoginPage'; // <<< IMPORT
 import ProtectedRoute from './components/ProtectedRoute'; 
-import AdminFilmPage from './pages/AdminFilmPage'; 
+import AdminFilmPage from './pages/AdminFilmPage';
+import AdminBookPage from './pages/AdminBookPage';
 import AdminDashboardPage from './pages/AdminDashboardPage';
 import AdminResourcePage from './pages/AdminResourcePage';
 import AdminImportPage from './pages/AdminImportPage';
@@ -93,6 +94,10 @@ function App() {
                   <Route
                     path="/admin/film/edit/:id" // For editing an existing film
                     element={<ProtectedRoute><AdminFilmPage /></ProtectedRoute>}
+                  />
+                  <Route
+                    path="/admin/book/add"
+                    element={<ProtectedRoute><AdminBookPage /></ProtectedRoute>}
                   />
                   <Route
                     path="/admin/manage/:resource"

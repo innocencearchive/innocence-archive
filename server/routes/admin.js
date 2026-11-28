@@ -460,6 +460,28 @@ router.get('/mediaworks/:id', async (req, res) => {
   }
 });
 
+function defaultItemTypeForWork(workType) {
+  if (workType === 'BOOK') return 'BOOK_CONTENT';
+  if (workType === 'DOCUMENTARY' || workType === 'DOCUSERIES') return 'DOCUMENTARY_CONTENT';
+  if (workType === 'TV_SERIES') return 'TV_EPISODE';
+  if (workType === 'PODCAST_SERIES') return 'PODCAST_EPISODE';
+  return 'FILM_CONTENT';
+}
+
+function buildBookPurchaseData(bpd) {
+  if (!bpd || typeof bpd !== 'object') return null;
+  return {
+    subtitle: bpd.subtitle?.trim() || null,
+    pageCount: parseIntOrNull(bpd.pageCount),
+    googleBooksPreviewLink: bpd.googleBooksPreviewLink?.trim() || null,
+    googleBooksWebReaderLink: bpd.googleBooksWebReaderLink?.trim() || null,
+    googleBooksBuyLink: bpd.googleBooksBuyLink?.trim() || null,
+    googleBooksCategories: Array.isArray(bpd.googleBooksCategories)
+      ? bpd.googleBooksCategories.filter(Boolean).map(String)
+      : [],
+  };
+}
+
 router.post('/mediaworks', async (req, res) => {
   if (!req.body.title?.trim() || !req.body.workType) {
     return res.status(400).json({ message: 'title and workType are required.' });
@@ -468,13 +490,46 @@ router.post('/mediaworks', async (req, res) => {
     const providers = normalizeStreamingProviders(
       req.body.streamingProviders || req.body.streaming_providers
     );
+    const bpdData = buildBookPurchaseData(req.body.bookPurchaseDetails);
+    const indIds = Array.isArray(req.body.individualIds)
+      ? [...new Set(req.body.individualIds.map((n) => parseInt(n, 10)).filter((n) => !Number.isNaN(n)))]
+      : [];
+
     const created = await prisma.mediaWork.create({
       data: {
         ...buildMediaWorkData(req.body, req.user?.userId),
         ...(providers.length > 0 ? { streamingProviders: { create: providers } } : {}),
+        ...(bpdData ? { bookPurchaseDetails: { create: bpdData } } : {}),
+        // Create a primary MediaItem automatically if individualIds were linked (or for standalone books/films)
+        ...(indIds.length > 0 || ['BOOK', 'FILM', 'DOCUMENTARY', 'DOCUSERIES'].includes(req.body.workType)
+          ? {
+              items: {
+                create: {
+                  itemTitle: req.body.title.trim(),
+                  itemMediaType: defaultItemTypeForWork(req.body.workType),
+                  summaryNotes: req.body.summaryNotes || null,
+                  aiGenerated: false,
+                  verificationStatus: req.body.verificationStatus || 'UNVERIFIED',
+                  ingestionSource: req.body.ingestionSource || 'admin_ingest',
+                  ...(indIds.length > 0
+                    ? { individualsFeatured: { connect: indIds.map((id) => ({ id })) } }
+                    : {}),
+                },
+              },
+            }
+          : {}),
       },
-      include: { streamingProviders: true },
+      include: { streamingProviders: true, bookPurchaseDetails: true, items: { select: { id: true } } },
     });
+
+    // Auto-promote any NRE-only individuals now featured in this MediaWork
+    if (indIds.length > 0) {
+      await prisma.individual.updateMany({
+        where: { id: { in: indIds }, nreOnly: true },
+        data: { nreOnly: false, isPublished: true },
+      });
+    }
+
     res.status(201).json(created);
   } catch (error) {
     handlePrismaError(res, error, 'MediaWork');
@@ -490,6 +545,7 @@ router.put('/mediaworks/:id', async (req, res) => {
   try {
     const rawProviders = req.body.streamingProviders ?? req.body.streaming_providers;
     const providers = Array.isArray(rawProviders) ? normalizeStreamingProviders(rawProviders) : null;
+    const bpdData = buildBookPurchaseData(req.body.bookPurchaseDetails);
 
     const updated = await prisma.mediaWork.update({
       where: { id },
@@ -503,8 +559,15 @@ router.put('/mediaworks/:id', async (req, res) => {
               },
             }
           : {}),
+        ...(bpdData
+          ? {
+              bookPurchaseDetails: {
+                upsert: { create: bpdData, update: bpdData },
+              },
+            }
+          : {}),
       },
-      include: { streamingProviders: true },
+      include: { streamingProviders: true, bookPurchaseDetails: true },
     });
     res.json(updated);
   } catch (error) {

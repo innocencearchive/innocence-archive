@@ -1,150 +1,460 @@
 // server/routes/adminExternalApi.js
+// External Discovery & Ingest API for Films/Docuseries (TMDB + WatchMode) and Books (Google Books).
+
 const express = require('express');
 const axios = require('axios');
+const { PrismaClient } = require('@prisma/client');
 const { authenticateToken, authorizeRole } = require('../middleware/authenticateToken');
 
 const router = express.Router();
+const prisma = new PrismaClient();
 
 const TMDB_API_KEY = process.env.TMDB_API_KEY;
-const WATCHMODE_API_KEY = process.env.WATCHMODE_API_KEY; // Added
+const WATCHMODE_API_KEY = process.env.WATCHMODE_API_KEY;
+const GOOGLE_BOOKS_API_KEY = process.env.GOOGLE_BOOKS_API_KEY;
 const TMDB_BASE_URL = 'https://api.themoviedb.org/3';
-const WATCHMODE_BASE_URL = 'https://api.watchmode.com/v1'; // Added
+const WATCHMODE_BASE_URL = 'https://api.watchmode.com/v1';
+const GOOGLE_BOOKS_BASE_URL = 'https://www.googleapis.com/books/v1/volumes';
 
-// --- POST /api/admin/external-search/film ---
-// (Existing TMDB search endpoint - no changes here for now)
-router.post(
-  '/film',
-  authenticateToken,
-  authorizeRole(['ADMIN', 'EDITOR']),
-  async (req, res) => {
-    const { query } = req.body;
-    if (!query || typeof query !== 'string' || query.trim() === '') {
-      return res.status(400).json({ message: 'A search query string is required.' });
-    }
-    if (!TMDB_API_KEY) {
-      console.error('TMDB_API_KEY is not defined.');
-      return res.status(500).json({ message: 'External API configuration error (TMDB).' });
-    }
-    console.log(`Admin TMDB Film Search: User ${req.user.email} searching for "${query}"`);
-    try {
-      const searchUrl = `${TMDB_BASE_URL}/search/movie`;
-      const params = { api_key: TMDB_API_KEY, query: query.trim(), include_adult: false, language: 'en-US', page: 1 };
-      const tmdbResponse = await axios.get(searchUrl, { params });
-      if (tmdbResponse.data && tmdbResponse.data.results) {
-        const simplifiedResults = tmdbResponse.data.results.map(film => ({
-          id: film.id,
-          title: film.title,
-          release_date: film.release_date,
-          overview: film.overview,
-          poster_path: film.poster_path, // Send relative path
-        }));
-        console.log(`TMDB search for "${query}" returned ${simplifiedResults.length} results.`);
-        res.json(simplifiedResults);
-      } else {
-        res.json([]);
-      }
-    } catch (error) {
-      console.error('Error searching TMDB API:', error.response ? error.response.data : error.message);
-      if (error.response && error.response.status === 401) {
-        return res.status(500).json({ message: 'Error communicating with TMDB: Authentication failed.' });
-      }
-      res.status(500).json({ message: 'An error occurred while searching for films on TMDB.' });
-    }
+const requireAdmin = [authenticateToken, authorizeRole(['ADMIN', 'EDITOR'])];
+
+function normTitle(s) {
+  return String(s || '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+}
+
+async function getExistingWorkMaps(workTypes = null) {
+  const where = workTypes ? { workType: { in: workTypes } } : {};
+  const works = await prisma.mediaWork.findMany({
+    where,
+    select: { id: true, title: true, externalId: true, workType: true },
+  });
+  const byExternalId = new Map();
+  const byTitle = new Map();
+  for (const w of works) {
+    if (w.externalId) byExternalId.set(String(w.externalId).trim().toLowerCase(), w.id);
+    if (w.title) byTitle.set(normTitle(w.title), w.id);
   }
-);
+  return { byExternalId, byTitle };
+}
 
-// --- GET /api/admin/external-search/film-details/:tmdbId ---
-// Fetches detailed film data from TMDB and streaming info from WatchMode
-router.get(
-  '/film-details/:tmdbId', // Renamed from just /film to avoid conflict if you add POST /film later
-  authenticateToken,
-  authorizeRole(['ADMIN', 'EDITOR']),
-  async (req, res) => {
-    const { tmdbId } = req.params;
+function findExistingWorkId(maps, externalIds = [], title = '') {
+  for (const eid of externalIds) {
+    if (!eid) continue;
+    const hit = maps.byExternalId.get(String(eid).trim().toLowerCase());
+    if (hit) return hit;
+  }
+  if (title) {
+    const hit = maps.byTitle.get(normTitle(title));
+    if (hit) return hit;
+  }
+  return null;
+}
 
-    if (!TMDB_API_KEY || !WATCHMODE_API_KEY) {
-      console.error('TMDB_API_KEY or WATCHMODE_API_KEY is not defined.');
-      return res.status(500).json({ message: 'External API configuration error.' });
-    }
+// ============================================================================
+// FILMS & DOCUSERIES (TMDB + WatchMode)
+// ============================================================================
 
-    console.log(`Admin Fetch Film Details: User ${req.user.email} fetching details for TMDB ID: ${tmdbId}`);
+// POST /api/admin/external-search/film — Search Movies AND TV/Docuseries on TMDB
+router.post('/film', ...requireAdmin, async (req, res) => {
+  const { query } = req.body || {};
+  if (!query || typeof query !== 'string' || query.trim() === '') {
+    return res.status(400).json({ message: 'A search query string is required.' });
+  }
+  if (!TMDB_API_KEY) {
+    return res.status(500).json({ message: 'External API configuration error (TMDB_API_KEY missing).' });
+  }
 
-    try {
-      // 1. Fetch detailed movie data from TMDB
-      const tmdbDetailsUrl = `${TMDB_BASE_URL}/movie/${tmdbId}?api_key=${TMDB_API_KEY}&append_to_response=credits,keywords`;
-      const tmdbDetailsResponse = await axios.get(tmdbDetailsUrl);
-      const tmdbData = tmdbDetailsResponse.data;
+  try {
+    const [tmdbResponse, existingMaps] = await Promise.all([
+      axios.get(`${TMDB_BASE_URL}/search/multi`, {
+        params: {
+          api_key: TMDB_API_KEY,
+          query: query.trim(),
+          include_adult: false,
+          language: 'en-US',
+          page: 1,
+        },
+        timeout: 15000,
+      }),
+      getExistingWorkMaps(['FILM', 'DOCUMENTARY', 'DOCUSERIES', 'TV_SERIES']),
+    ]);
 
-      if (!tmdbData) {
-        return res.status(404).json({ message: `No details found on TMDB for ID ${tmdbId}` });
-      }
+    const rawResults = (tmdbResponse.data?.results || []).filter(
+      (r) => r.media_type === 'movie' || r.media_type === 'tv'
+    );
 
-      // Prepare data structure for frontend
-      const filmDetails = {
-        tmdb_id: tmdbData.id,
-        imdb_id: tmdbData.imdb_id, // Needed for WatchMode if searching by IMDb ID
-        title: tmdbData.title,
-        tagline: tmdbData.tagline,
-        overview: tmdbData.overview,
-        release_date: tmdbData.release_date,
-        runtime: tmdbData.runtime, // in minutes
-        poster_path: tmdbData.poster_path, // relative path
-        backdrop_path: tmdbData.backdrop_path, // relative path
-        genres: tmdbData.genres ? tmdbData.genres.map(g => g.name) : [],
-        production_companies: tmdbData.production_companies ? tmdbData.production_companies.map(pc => pc.name) : [],
-        director: tmdbData.credits?.crew?.find(person => person.job === 'Director')?.name || null,
-        // You can extract more from credits (cast, writers etc.) if needed
-        keywords: tmdbData.keywords?.keywords ? tmdbData.keywords.keywords.map(k => k.name) : [],
-        streaming_providers: [] // Initialize, to be filled by WatchMode
+    const simplified = rawResults.map((item) => {
+      const title = item.media_type === 'tv' ? item.name : item.title;
+      const releaseDate = item.media_type === 'tv' ? item.first_air_date : item.release_date;
+      const existingWorkId = findExistingWorkId(
+        existingMaps,
+        [String(item.id), `${item.media_type}:${item.id}`],
+        title
+      );
+      return {
+        id: item.id,
+        media_type: item.media_type, // 'movie' | 'tv'
+        title: title || 'Untitled',
+        release_date: releaseDate || '',
+        overview: item.overview || '',
+        poster_path: item.poster_path || null,
+        alreadyInDb: Boolean(existingWorkId),
+        existingWorkId,
       };
+    });
 
-      // 2. Fetch streaming availability from WatchMode
-      // WatchMode can be searched by IMDb ID (preferred if available) or title.
-      // We'll use IMDb ID if TMDB provided it.
-      let watchmodeSources = [];
-      if (filmDetails.imdb_id) {
-        const watchmodeUrl = `${WATCHMODE_BASE_URL}/title/${filmDetails.imdb_id}/sources/?apiKey=${WATCHMODE_API_KEY}`;
-        // Alternative: Search by TMDB ID if Watchmode supports it directly, or search by title/year
-        // const watchmodeSearchUrl = `${WATCHMODE_BASE_URL}/search/?apiKey=${WATCHMODE_API_KEY}&search_field=tmdb_movie_id&search_value=${tmdbId}`;
-        
-        try {
-          console.log(`Workspaceing WatchMode sources for IMDb ID: ${filmDetails.imdb_id}`);
-          const watchmodeResponse = await axios.get(watchmodeUrl);
-          // WatchMode returns an array of sources
-          if (Array.isArray(watchmodeResponse.data)) {
-            watchmodeSources = watchmodeResponse.data.map(source => ({
-              source_id: source.source_id, // WatchMode's internal ID for the source (e.g., Netflix, Hulu)
-              name: source.name,           // e.g., "Netflix"
-              type: source.type,         // e.g., "sub", "rent", "buy", "free"
-              region: source.region,
-              web_url: source.web_url,
-              price: source.price,
-              format: source.format,       // e.g., "HD", "SD", "4K"
-            }));
-            filmDetails.streaming_providers = watchmodeSources;
-            console.log(`Found ${watchmodeSources.length} streaming sources from WatchMode.`);
-          }
-        } catch (wmError) {
-          // It's common for WatchMode to not find sources for all titles, so don't treat as critical error
-          console.warn('WatchMode API error or no sources found for IMDb ID:', filmDetails.imdb_id, wmError.response ? wmError.response.data : wmError.message);
-          // If WatchMode returns 404, it means title not found or no sources.
-          // We'll proceed without streaming info if this happens.
-        }
-      } else {
-        console.warn(`No IMDb ID found for TMDB ID ${tmdbId}, skipping WatchMode lookup.`);
-      }
-      
-      res.json(filmDetails);
+    res.json(simplified);
+  } catch (error) {
+    console.error('Error searching TMDB API:', error.response ? error.response.data : error.message);
+    if (error.response && error.response.status === 401) {
+      return res.status(500).json({ message: 'Error communicating with TMDB: Authentication failed.' });
+    }
+    res.status(500).json({ message: 'An error occurred while searching TMDB.' });
+  }
+});
 
-    } catch (error) {
-      console.error(`Error fetching film details for TMDB ID ${tmdbId}:`, error.response ? error.response.data : error.message);
-      if (error.response && error.response.status === 404) {
-        return res.status(404).json({ message: `Film with TMDB ID ${tmdbId} not found.` });
+// Cached TMDB keyword IDs for wrongful-conviction discovery
+let cachedTmdbKeywordIds = null;
+const DISCOVER_KEYWORD_TERMS = [
+  'wrongful conviction',
+  'wrongful imprisonment',
+  'false accusation',
+  'miscarriage of justice',
+  'exoneration',
+  'death row',
+];
+
+async function getTmdbWrongfulConvictionKeywordIds() {
+  if (cachedTmdbKeywordIds && cachedTmdbKeywordIds.length > 0) return cachedTmdbKeywordIds;
+  const ids = new Set();
+  for (const term of DISCOVER_KEYWORD_TERMS) {
+    try {
+      const r = await axios.get(`${TMDB_BASE_URL}/search/keyword`, {
+        params: { api_key: TMDB_API_KEY, query: term, page: 1 },
+        timeout: 10000,
+      });
+      for (const kw of (r.data?.results || []).slice(0, 3)) {
+        if (kw?.id) ids.add(kw.id);
       }
-      res.status(500).json({ message: 'An error occurred while fetching film details.' });
+    } catch (err) {
+      console.warn(`TMDB keyword lookup failed for "${term}":`, err.message);
     }
   }
-);
+  cachedTmdbKeywordIds = Array.from(ids);
+  return cachedTmdbKeywordIds;
+}
 
+// GET /api/admin/external-search/discover-films — Discover recent wrongful-conviction movies & docuseries not yet in DB
+router.get('/discover-films', ...requireAdmin, async (req, res) => {
+  if (!TMDB_API_KEY) {
+    return res.status(500).json({ message: 'External API configuration error (TMDB_API_KEY missing).' });
+  }
+
+  const hideExisting = req.query.hideExisting !== 'false';
+  const today = new Date().toISOString().slice(0, 10);
+
+  try {
+    const [keywordIds, existingMaps] = await Promise.all([
+      getTmdbWrongfulConvictionKeywordIds(),
+      getExistingWorkMaps(['FILM', 'DOCUMENTARY', 'DOCUSERIES', 'TV_SERIES']),
+    ]);
+
+    const kwQuery = keywordIds.join('|');
+    const [moviesRes, tvRes] = await Promise.all([
+      axios.get(`${TMDB_BASE_URL}/discover/movie`, {
+        params: {
+          api_key: TMDB_API_KEY,
+          with_keywords: kwQuery,
+          sort_by: 'primary_release_date.desc',
+          'primary_release_date.lte': today,
+          include_adult: false,
+          language: 'en-US',
+          page: 1,
+        },
+        timeout: 15000,
+      }),
+      axios.get(`${TMDB_BASE_URL}/discover/tv`, {
+        params: {
+          api_key: TMDB_API_KEY,
+          with_keywords: kwQuery,
+          sort_by: 'first_air_date.desc',
+          'first_air_date.lte': today,
+          include_adult: false,
+          language: 'en-US',
+          page: 1,
+        },
+        timeout: 15000,
+      }),
+    ]);
+
+    const combined = [
+      ...(moviesRes.data?.results || []).map((m) => ({
+        id: m.id,
+        media_type: 'movie',
+        title: m.title || 'Untitled',
+        release_date: m.release_date || '',
+        overview: m.overview || '',
+        poster_path: m.poster_path || null,
+      })),
+      ...(tvRes.data?.results || []).map((t) => ({
+        id: t.id,
+        media_type: 'tv',
+        title: t.name || 'Untitled',
+        release_date: t.first_air_date || '',
+        overview: t.overview || '',
+        poster_path: t.poster_path || null,
+      })),
+    ];
+
+    const seen = new Set();
+    const deduped = [];
+    for (const item of combined) {
+      const k = `${item.media_type}:${item.id}`;
+      if (seen.has(k)) continue;
+      seen.add(k);
+      const existingWorkId = findExistingWorkId(existingMaps, [String(item.id), k], item.title);
+      const alreadyInDb = Boolean(existingWorkId);
+      if (hideExisting && alreadyInDb) continue;
+      deduped.push({ ...item, alreadyInDb, existingWorkId });
+    }
+
+    // Newest releases first
+    deduped.sort((a, b) => (b.release_date || '').localeCompare(a.release_date || ''));
+
+    res.json({
+      totalFound: deduped.length,
+      keywordsUsed: DISCOVER_KEYWORD_TERMS,
+      results: deduped.slice(0, 40),
+    });
+  } catch (error) {
+    console.error('Error discovering TMDB films/series:', error.response ? error.response.data : error.message);
+    res.status(500).json({ message: 'Failed to discover films/series from TMDB.' });
+  }
+});
+
+// GET /api/admin/external-search/film-details/:tmdbId?mediaType=movie|tv
+router.get('/film-details/:tmdbId', ...requireAdmin, async (req, res) => {
+  const { tmdbId } = req.params;
+  const mediaType = req.query.mediaType === 'tv' ? 'tv' : 'movie';
+
+  if (!TMDB_API_KEY) {
+    return res.status(500).json({ message: 'External API configuration error (TMDB_API_KEY missing).' });
+  }
+
+  try {
+    const tmdbDetailsUrl =
+      mediaType === 'tv'
+        ? `${TMDB_BASE_URL}/tv/${tmdbId}?api_key=${TMDB_API_KEY}&append_to_response=credits,keywords,external_ids`
+        : `${TMDB_BASE_URL}/movie/${tmdbId}?api_key=${TMDB_API_KEY}&append_to_response=credits,keywords`;
+
+    const tmdbDetailsResponse = await axios.get(tmdbDetailsUrl, { timeout: 15000 });
+    const tmdbData = tmdbDetailsResponse.data;
+    if (!tmdbData) {
+      return res.status(404).json({ message: `No details found on TMDB for ${mediaType} ID ${tmdbId}` });
+    }
+
+    const genres = Array.isArray(tmdbData.genres) ? tmdbData.genres.map((g) => g.name) : [];
+    const isDoc = genres.some((g) => /documentary/i.test(g));
+    const suggestedWorkType =
+      mediaType === 'tv'
+        ? isDoc ? 'DOCUSERIES' : 'TV_SERIES'
+        : isDoc ? 'DOCUMENTARY' : 'FILM';
+
+    const imdbId = mediaType === 'tv' ? tmdbData.external_ids?.imdb_id || null : tmdbData.imdb_id || null;
+    const director =
+      mediaType === 'tv'
+        ? (tmdbData.created_by || []).map((c) => c.name).filter(Boolean).join(', ') ||
+          tmdbData.credits?.crew?.find((p) => p.job === 'Director' || p.job === 'Executive Producer')?.name ||
+          null
+        : tmdbData.credits?.crew?.find((p) => p.job === 'Director')?.name || null;
+
+    const networksOrCompanies =
+      mediaType === 'tv'
+        ? [
+            ...(tmdbData.networks || []).map((n) => n.name),
+            ...(tmdbData.production_companies || []).map((pc) => pc.name),
+          ]
+        : (tmdbData.production_companies || []).map((pc) => pc.name);
+
+    const kwList =
+      mediaType === 'tv'
+        ? (tmdbData.keywords?.results || []).map((k) => k.name)
+        : (tmdbData.keywords?.keywords || []).map((k) => k.name);
+
+    const filmDetails = {
+      tmdb_id: tmdbData.id,
+      media_type: mediaType,
+      suggestedWorkType,
+      imdb_id: imdbId,
+      title: mediaType === 'tv' ? tmdbData.name : tmdbData.title,
+      tagline: tmdbData.tagline || '',
+      overview: tmdbData.overview || '',
+      release_date: mediaType === 'tv' ? tmdbData.first_air_date : tmdbData.release_date,
+      runtime:
+        mediaType === 'tv'
+          ? (tmdbData.episode_run_time?.[0] || null)
+          : (tmdbData.runtime || null),
+      poster_path: tmdbData.poster_path || null,
+      backdrop_path: tmdbData.backdrop_path || null,
+      genres,
+      production_companies: Array.from(new Set(networksOrCompanies.filter(Boolean))),
+      director,
+      keywords: kwList,
+      streaming_providers: [],
+    };
+
+    if (WATCHMODE_API_KEY && filmDetails.imdb_id) {
+      try {
+        const watchmodeUrl = `${WATCHMODE_BASE_URL}/title/${filmDetails.imdb_id}/sources/?apiKey=${WATCHMODE_API_KEY}`;
+        const watchmodeResponse = await axios.get(watchmodeUrl, { timeout: 12000 });
+        if (Array.isArray(watchmodeResponse.data)) {
+          filmDetails.streaming_providers = watchmodeResponse.data.map((source) => ({
+            source_id: source.source_id,
+            name: source.name,
+            type: source.type,
+            region: source.region,
+            web_url: source.web_url,
+            price: source.price,
+            format: source.format,
+          }));
+        }
+      } catch (wmError) {
+        console.warn('WatchMode API error (non-fatal):', wmError.message);
+      }
+    }
+
+    res.json(filmDetails);
+  } catch (error) {
+    console.error(`Error fetching TMDB ${mediaType} details ${tmdbId}:`, error.response ? error.response.data : error.message);
+    res.status(500).json({ message: 'An error occurred while fetching details from TMDB.' });
+  }
+});
+
+// ============================================================================
+// BOOKS (Google Books API)
+// ============================================================================
+
+function shapeGoogleBook(vol, existingMaps) {
+  const info = vol?.volumeInfo || {};
+  const sale = vol?.saleInfo || {};
+  const access = vol?.accessInfo || {};
+  const ids = Array.isArray(info.industryIdentifiers) ? info.industryIdentifiers : [];
+  const isbn13 = ids.find((i) => i.type === 'ISBN_13')?.identifier || ids[0]?.identifier || null;
+  const yearMatch = String(info.publishedDate || '').match(/\b(19\d{2}|20\d{2})\b/);
+  const publishedYear = yearMatch ? parseInt(yearMatch[1], 10) : null;
+  const rawThumb = info.imageLinks?.thumbnail || info.imageLinks?.smallThumbnail || null;
+  const thumbnail = rawThumb ? rawThumb.replace(/^http:\/\//i, 'https://') : null;
+
+  const existingWorkId = findExistingWorkId(
+    existingMaps,
+    [vol.id, isbn13],
+    info.title || ''
+  );
+
+  return {
+    googleBooksId: vol.id,
+    isbn13,
+    title: info.title || 'Untitled',
+    subtitle: info.subtitle || '',
+    authors: Array.isArray(info.authors) ? info.authors.join(', ') : '',
+    publishedYear,
+    publishedDate: info.publishedDate || '',
+    publisher: info.publisher || '',
+    description: info.description || '',
+    pageCount: info.pageCount || null,
+    categories: Array.isArray(info.categories) ? info.categories : [],
+    thumbnail,
+    previewLink: info.previewLink || null,
+    webReaderLink: access.webReaderLink || null,
+    buyLink: sale.buyLink || null,
+    alreadyInDb: Boolean(existingWorkId),
+    existingWorkId,
+  };
+}
+
+// POST /api/admin/external-search/books — Search Google Books by title, author, or ISBN
+router.post('/books', ...requireAdmin, async (req, res) => {
+  const { query } = req.body || {};
+  if (!query || typeof query !== 'string' || !query.trim()) {
+    return res.status(400).json({ message: 'A search query (title, author, or ISBN) is required.' });
+  }
+
+  try {
+    const params = {
+      q: query.trim(),
+      maxResults: 20,
+      langRestrict: 'en',
+      printType: 'books',
+    };
+    if (GOOGLE_BOOKS_API_KEY) params.key = GOOGLE_BOOKS_API_KEY;
+
+    const [gbRes, existingMaps] = await Promise.all([
+      axios.get(GOOGLE_BOOKS_BASE_URL, { params, timeout: 15000 }),
+      getExistingWorkMaps(['BOOK']),
+    ]);
+
+    const items = (gbRes.data?.items || []).map((v) => shapeGoogleBook(v, existingMaps));
+    res.json(items);
+  } catch (error) {
+    console.error('Error searching Google Books:', error.response ? error.response.data : error.message);
+    res.status(500).json({ message: 'Failed to search Google Books.' });
+  }
+});
+
+// GET /api/admin/external-search/discover-books — Discover newest wrongful-conviction books not yet in DB
+router.get('/discover-books', ...requireAdmin, async (req, res) => {
+  const hideExisting = req.query.hideExisting !== 'false';
+  const queries = [
+    '"wrongful conviction"',
+    '"wrongfully convicted"',
+    '"exonerated" prison memoir',
+    '"innocence project" exoneration',
+  ];
+
+  try {
+    const existingMaps = await getExistingWorkMaps(['BOOK']);
+    const responses = await Promise.allSettled(
+      queries.map((q) => {
+        const params = {
+          q,
+          orderBy: 'newest',
+          maxResults: 15,
+          langRestrict: 'en',
+          printType: 'books',
+        };
+        if (GOOGLE_BOOKS_API_KEY) params.key = GOOGLE_BOOKS_API_KEY;
+        return axios.get(GOOGLE_BOOKS_BASE_URL, { params, timeout: 15000 });
+      })
+    );
+
+    const seen = new Set();
+    const results = [];
+    for (const r of responses) {
+      if (r.status !== 'fulfilled') continue;
+      for (const vol of r.value.data?.items || []) {
+        const shaped = shapeGoogleBook(vol, existingMaps);
+        const dedupKey = normTitle(shaped.title);
+        if (!dedupKey || seen.has(dedupKey)) continue;
+        seen.add(dedupKey);
+        if (hideExisting && shaped.alreadyInDb) continue;
+        results.push(shaped);
+      }
+    }
+
+    results.sort((a, b) => (b.publishedYear || 0) - (a.publishedYear || 0));
+
+    res.json({
+      totalFound: results.length,
+      queriesUsed: queries,
+      results: results.slice(0, 40),
+    });
+  } catch (error) {
+    console.error('Error discovering Google Books:', error.message);
+    res.status(500).json({ message: 'Failed to discover books from Google Books.' });
+  }
+});
 
 module.exports = router;
