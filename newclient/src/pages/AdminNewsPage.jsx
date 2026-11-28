@@ -64,6 +64,7 @@ function AdminNewsPage() {
   const [articlesTotalPages, setArticlesTotalPages] = useState(1);
   const [filterQ, setFilterQ] = useState('');
   const [filterCat, setFilterCat] = useState('');
+  const [filterStatus, setFilterStatus] = useState('');
   const [filterHomepageOnly, setFilterHomepageOnly] = useState(false);
 
   // --- Tab 2: Composer / Editor ---
@@ -78,6 +79,8 @@ function AdminNewsPage() {
   const [newSource, setNewSource] = useState({ name: '', feedUrl: '', websiteUrl: '', notes: '' });
   const [addingSource, setAddingSource] = useState(false);
   const [checkingSourceId, setCheckingSourceId] = useState(null);
+  const [syncingAll, setSyncingAll] = useState(false);
+  const [seedingDefaults, setSeedingDefaults] = useState(false);
   const [uploadingJson, setUploadingJson] = useState(false);
   const [feedPreview, setFeedPreview] = useState(null); // { source, items: [...] }
   const [importingFeed, setImportingFeed] = useState(false);
@@ -98,6 +101,7 @@ function AdminNewsPage() {
       const params = new URLSearchParams({ page: String(p), limit: '25' });
       if (filterQ.trim()) params.set('q', filterQ.trim());
       if (filterCat) params.set('category', filterCat);
+      if (filterStatus) params.set('status', filterStatus);
       if (filterHomepageOnly) params.set('homepageOnly', 'true');
       const res = await apiClient.get(`/news/admin/articles?${params.toString()}`);
       setArticles(res.data?.items || []);
@@ -118,7 +122,7 @@ function AdminNewsPage() {
   useEffect(() => {
     loadArticles(1);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [filterCat, filterHomepageOnly]);
+  }, [filterCat, filterStatus, filterHomepageOnly]);
 
   // Typeahead: Individuals
   useEffect(() => {
@@ -263,7 +267,7 @@ function AdminNewsPage() {
       const res = await apiClient.post(`/news/admin/sources/${source.id}/check`);
       const items = (res.data?.items || []).map((it) => ({
         ...it,
-        selected: !it.alreadyImported,
+        selected: !it.alreadyImported && it.isWcRelevant !== false,
         category: it.suggestedCategory || 'GENERAL',
         showOnHomepage: false,
         isPinned: false,
@@ -278,6 +282,42 @@ function AdminNewsPage() {
       });
     } finally {
       setCheckingSourceId(null);
+    }
+  };
+
+  const handleSeedDefaultSources = async () => {
+    setSeedingDefaults(true);
+    setBanner(null);
+    try {
+      const res = await apiClient.post('/news/admin/sources/seed-defaults');
+      setSources(res.data?.sources || []);
+      setBanner({
+        type: 'success',
+        text: `Configured ${res.data?.upserted || 6} recommended news feeds (Innocence Project, DPIC, EJI, The Marshall Project, The Appeal, Bolts).`,
+      });
+    } catch (err) {
+      setBanner({ type: 'error', text: err.response?.data?.message || 'Failed to seed recommended feeds.' });
+    } finally {
+      setSeedingDefaults(false);
+    }
+  };
+
+  const handleSyncAllFeeds = async () => {
+    setSyncingAll(true);
+    setBanner(null);
+    try {
+      const res = await apiClient.post('/news/admin/sources/sync-all');
+      const d = res.data || {};
+      setBanner({
+        type: 'success',
+        text: `Synced ${d.sourcesChecked || 0} active feeds: added ${d.totalCreated || 0} new story/stories (${d.totalPublished || 0} published, ${d.totalDrafts || 0} drafts for review, ${d.totalLinked || 0} individual link(s)).`,
+      });
+      loadArticles(1);
+      loadSources();
+    } catch (err) {
+      setBanner({ type: 'error', text: err.response?.data?.message || 'Failed to sync feeds.' });
+    } finally {
+      setSyncingAll(false);
     }
   };
 
@@ -518,6 +558,17 @@ function AdminNewsPage() {
                 ))}
               </select>
 
+              <select
+                value={filterStatus}
+                onChange={(e) => setFilterStatus(e.target.value)}
+                className="bg-gray-900 border border-gray-700 rounded-lg px-3 py-2 text-sm text-gray-200"
+              >
+                <option value="">All Statuses</option>
+                <option value="DRAFT">DRAFT (Needs Review)</option>
+                <option value="PUBLISHED">PUBLISHED</option>
+                <option value="ARCHIVED">ARCHIVED</option>
+              </select>
+
               <label className="inline-flex items-center gap-2 text-xs text-gray-300 cursor-pointer bg-gray-900 border border-gray-700 rounded-lg px-3 py-2">
                 <input
                   type="checkbox"
@@ -656,6 +707,15 @@ function AdminNewsPage() {
                             {formatNewsDate(art.publishedAt) || 'Undated'}
                           </td>
                           <td className="py-3 text-right whitespace-nowrap space-x-1.5">
+                            {art.status === 'DRAFT' && (
+                              <button
+                                type="button"
+                                onClick={() => quickUpdate(art, { status: 'PUBLISHED' })}
+                                className="inline-flex items-center px-2 py-1 rounded bg-emerald-700 hover:bg-emerald-600 text-white font-medium"
+                              >
+                                <CheckCircle2 className="w-3 h-3 mr-1" /> Publish
+                              </button>
+                            )}
                             <button
                               type="button"
                               onClick={() => startEditArticle(art)}
@@ -1051,9 +1111,30 @@ function AdminNewsPage() {
 
             {/* Existing Sources Table */}
             <div className="bg-gray-800 border border-gray-700 rounded-xl p-5 space-y-4">
-              <h2 className="text-lg font-semibold text-amber-300 flex items-center gap-2">
-                <Rss className="w-5 h-5" /> Configured News Feeds
-              </h2>
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <h2 className="text-lg font-semibold text-amber-300 flex items-center gap-2">
+                  <Rss className="w-5 h-5" /> Configured News Feeds
+                </h2>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={seedingDefaults}
+                    onClick={handleSeedDefaultSources}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-gray-700 hover:bg-gray-600 disabled:opacity-50 text-xs font-semibold text-amber-200 border border-gray-600"
+                  >
+                    {seedingDefaults ? 'Configuring...' : '+ Add 6 Recommended Feeds'}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={syncingAll}
+                    onClick={handleSyncAllFeeds}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-md bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-xs font-semibold text-white"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${syncingAll ? 'animate-spin' : ''}`} />
+                    {syncingAll ? 'Syncing All Feeds...' : 'Sync All Active Feeds Now'}
+                  </button>
+                </div>
+              </div>
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
                 {sources.map((src) => (
                   <div

@@ -25,6 +25,97 @@ const VALID_STATUSES = new Set(['PUBLISHED', 'DRAFT', 'ARCHIVED']);
 const requireAdmin = (req, res, next) =>
   authenticateToken(req, res, () => authorizeRole(['ADMIN', 'EDITOR'])(req, res, next));
 
+const requireAdminOrIngestKey = (req, res, next) => {
+  const ingestKey = process.env.PODCAST_INGEST_KEY;
+  if (ingestKey && req.headers['x-ingest-key'] === ingestKey) {
+    req.user = { role: 'ADMIN', email: 'news-sync-cron' };
+    return next();
+  }
+  return requireAdmin(req, res, next);
+};
+
+const RECOMMENDED_NEWS_SOURCES = [
+  {
+    name: 'Innocence Project',
+    feedUrl: 'https://innocenceproject.org/wp-json/wp/v2/posts?per_page=20',
+    websiteUrl: 'https://innocenceproject.org/news/',
+    notes: 'Dedicated wrongful-conviction source (auto-publishes on daily sync).',
+  },
+  {
+    name: 'Death Penalty Information Center (DPIC)',
+    feedUrl: 'https://deathpenaltyinfo.org/rss.xml',
+    websiteUrl: 'https://deathpenaltyinfo.org/',
+    notes: 'Death-row exonerations, stays, and clemency (auto-filtered for wrongful conviction relevance; staged as DRAFT).',
+  },
+  {
+    name: 'Equal Justice Initiative (EJI)',
+    feedUrl: 'https://eji.org/feed/',
+    websiteUrl: 'https://eji.org/news/',
+    notes: 'Wrongful convictions & justice reform (auto-filtered; staged as DRAFT).',
+  },
+  {
+    name: 'The Marshall Project',
+    feedUrl: 'https://www.themarshallproject.org/rss/recent.rss',
+    websiteUrl: 'https://www.themarshallproject.org/',
+    notes: 'Broader criminal justice reporting (auto-filtered for wrongful conviction stories; staged as DRAFT).',
+  },
+  {
+    name: 'The Appeal',
+    feedUrl: 'https://theappeal.org/feed/theappeal',
+    websiteUrl: 'https://theappeal.org/',
+    notes: 'Criminal justice & court reporting (auto-filtered; staged as DRAFT).',
+  },
+  {
+    name: 'Bolts',
+    feedUrl: 'https://boltsmag.org/feed/',
+    websiteUrl: 'https://boltsmag.org/',
+    notes: 'Local prosecutors, courts & innocence claims (auto-filtered; staged as DRAFT).',
+  },
+];
+
+const WC_RELEVANCE_RE =
+  /\b(wrongful(?:ly)?\s+convict|exonerat|innocen(?:ce|t)|false\s+confess|conviction\s+(?:overturned|vacated|tossed|thrown\s+out)|brady\s+violation|withheld\s+evidence|dna\s+(?:test|evidence|exonerat|clear)|actual\s+innocence|junk\s+science|bite\s+mark|shaken\s+baby|mistaken\s+(?:eyewitness|id)|jailhouse\s+informant|prosecutorial\s+misconduct|police\s+misconduct|alford\s+plea|posthumous\s+pardon|clemency|framed|coerced\s+confess)\b/i;
+
+function isDedicatedInnocenceSource(sourceName) {
+  const s = String(sourceName || '').trim().toLowerCase();
+  return s.includes('innocence project') || s.includes('innocence network') || s.includes('national registry of exonerations');
+}
+
+async function fetchAndParseFeed(rawFeedUrl) {
+  // Innocence Project's /feed/ returns empty RSS; transparently upgrade to their live WP JSON posts feed
+  let feedUrl = String(rawFeedUrl || '').trim();
+  if (/^https?:\/\/(?:www\.)?innocenceproject\.org\/feed\/?$/i.test(feedUrl)) {
+    feedUrl = 'https://innocenceproject.org/wp-json/wp/v2/posts?per_page=20';
+  }
+
+  const isWpJson = feedUrl.includes('/wp-json/');
+  const response = await axios.get(feedUrl, {
+    timeout: 15000,
+    headers: {
+      'User-Agent': 'InnocenceArchiveNewsBot/1.0 (+https://innocencearchive.org)',
+      Accept: isWpJson
+        ? 'application/json, */*'
+        : 'application/rss+xml, application/atom+xml, application/xml, text/xml, */*',
+    },
+    responseType: isWpJson ? 'json' : 'text',
+  });
+
+  if (isWpJson || Array.isArray(response.data)) {
+    const posts = Array.isArray(response.data) ? response.data : [];
+    return posts
+      .map((p) => ({
+        headline: stripHtml(p?.title?.rendered || ''),
+        url: (p?.link || '').trim() || null,
+        summary: stripHtml(p?.excerpt?.rendered || '').slice(0, 420) || null,
+        publishedAt: p?.date ? new Date(p.date).toISOString() : null,
+      }))
+      .filter((i) => i.headline && i.url)
+      .slice(0, 40);
+  }
+
+  return parseRssOrAtom(response.data).slice(0, 40);
+}
+
 const ARTICLE_INCLUDE = {
   source: { select: { id: true, name: true, websiteUrl: true } },
   individuals: {
@@ -265,6 +356,12 @@ async function enrichNewsItems(rawItems, defaultSource = null) {
       }
     }
 
+    const isDedicated = isDedicatedInnocenceSource(resolvedSourceName);
+    const isWcRelevant =
+      isDedicated ||
+      matchedIndividuals.length > 0 ||
+      WC_RELEVANCE_RE.test(combinedText);
+
     return {
       tempIndex: idx + 1,
       headline: item.headline,
@@ -272,6 +369,8 @@ async function enrichNewsItems(rawItems, defaultSource = null) {
       summary: item.summary,
       publishedAt: item.publishedAt,
       alreadyImported: Boolean(item.url && existingUrlSet.has(item.url)),
+      isDedicatedSource: isDedicated,
+      isWcRelevant,
       suggestedCategory: VALID_CATEGORIES.has(item.category)
         ? item.category
         : suggestCategory(item.headline, item.summary),
@@ -803,7 +902,127 @@ router.delete('/admin/sources/:id', requireAdmin, async (req, res) => {
   }
 });
 
-// POST /api/news/admin/sources/:id/check — Fetch live RSS/Atom feed & match against DB
+// POST /api/news/admin/sources/seed-defaults — Idempotently add/update the 6 verified wrongful-conviction & criminal-justice feeds
+router.post('/admin/sources/seed-defaults', requireAdmin, async (req, res) => {
+  try {
+    let upserted = 0;
+    for (const src of RECOMMENDED_NEWS_SOURCES) {
+      await prisma.newsSource.upsert({
+        where: { name: src.name },
+        update: {
+          feedUrl: src.feedUrl,
+          websiteUrl: src.websiteUrl,
+          notes: src.notes,
+          isActive: true,
+        },
+        create: {
+          name: src.name,
+          feedUrl: src.feedUrl,
+          websiteUrl: src.websiteUrl,
+          notes: src.notes,
+          isActive: true,
+        },
+      });
+      upserted++;
+    }
+    const sources = await prisma.newsSource.findMany({
+      orderBy: { name: 'asc' },
+      include: { _count: { select: { articles: true } } },
+    });
+    res.json({ upserted, sources });
+  } catch (error) {
+    console.error('Error seeding default news sources:', error);
+    res.status(500).json({ message: 'Failed to seed default news sources.', error: error.message });
+  }
+});
+
+// POST /api/news/admin/sources/sync-all — Automated or on-demand sync of all active RSS/WP-JSON feeds
+// Dedicated sources (Innocence Project) auto-publish; broader outlets only import wrongful-conviction-relevant stories as DRAFT.
+router.post('/admin/sources/sync-all', requireAdminOrIngestKey, async (req, res) => {
+  try {
+    const activeSources = await prisma.newsSource.findMany({
+      where: { isActive: true, feedUrl: { not: null } },
+      orderBy: { name: 'asc' },
+    });
+
+    const summary = [];
+    let totalCreated = 0;
+    let totalDrafts = 0;
+    let totalPublished = 0;
+    let totalLinked = 0;
+
+    for (const source of activeSources) {
+      const entry = { source: source.name, fetched: 0, relevantNew: 0, created: 0, statusUsed: null, error: null };
+      try {
+        const parsedItems = await fetchAndParseFeed(source.feedUrl);
+        entry.fetched = parsedItems.length;
+        const enriched = await enrichNewsItems(parsedItems, source);
+        const dedicated = isDedicatedInnocenceSource(source.name);
+        const targetStatus = dedicated ? 'PUBLISHED' : 'DRAFT';
+        entry.statusUsed = targetStatus;
+
+        const candidates = enriched.items.filter((it) => !it.alreadyImported && (dedicated || it.isWcRelevant));
+        entry.relevantNew = candidates.length;
+
+        for (const it of candidates) {
+          try {
+            const parsedDate = it.publishedAt ? new Date(it.publishedAt) : new Date();
+            const validDate = !Number.isNaN(parsedDate.getTime()) ? parsedDate : new Date();
+            const connectIndIds = (it.matchedIndividuals || []).map((m) => ({ id: m.id }));
+
+            await prisma.newsArticle.create({
+              data: {
+                headline: it.headline,
+                url: it.url,
+                summary: it.summary,
+                publishedAt: validDate,
+                category: VALID_CATEGORIES.has(it.suggestedCategory) ? it.suggestedCategory : 'GENERAL',
+                status: targetStatus,
+                showOnHomepage: false,
+                isPinned: false,
+                sourceId: source.id,
+                sourceName: source.name,
+                ...(connectIndIds.length > 0 ? { individuals: { connect: connectIndIds } } : {}),
+              },
+            });
+            entry.created++;
+            totalCreated++;
+            if (targetStatus === 'DRAFT') totalDrafts++;
+            else totalPublished++;
+            totalLinked += connectIndIds.length;
+          } catch (createErr) {
+            // Skip duplicate URL races silently
+            if (createErr.code !== 'P2002') {
+              console.error(`Sync-all create error for "${it.headline}":`, createErr.message);
+            }
+          }
+        }
+
+        await prisma.newsSource.update({
+          where: { id: source.id },
+          data: { lastCheckedAt: new Date() },
+        });
+      } catch (feedErr) {
+        entry.error = feedErr.message;
+      }
+      summary.push(entry);
+    }
+
+    res.json({
+      sourcesChecked: activeSources.length,
+      totalCreated,
+      totalPublished,
+      totalDrafts,
+      totalLinked,
+      summary,
+    });
+  } catch (error) {
+    console.error('Error syncing all news feeds:', error);
+    res.status(500).json({ message: 'Failed to sync all news feeds.', error: error.message });
+  }
+});
+
+// POST /api/news/admin/sources/:id/check — Fetch live RSS/Atom or WP-JSON feed & match against DB
 router.post('/admin/sources/:id/check', requireAdmin, async (req, res) => {
   try {
     const id = parseInt(req.params.id, 10);
@@ -815,16 +1034,7 @@ router.post('/admin/sources/:id/check', requireAdmin, async (req, res) => {
       return res.status(400).json({ message: `"${source.name}" has no RSS/Atom feed URL configured.` });
     }
 
-    const response = await axios.get(source.feedUrl, {
-      timeout: 15000,
-      headers: {
-        'User-Agent': 'InnocenceArchiveNewsBot/1.0 (+https://innocence-archive.onrender.com)',
-        Accept: 'application/rss+xml, application/atom+xml, application/xml, text/xml, */*',
-      },
-      responseType: 'text',
-    });
-
-    const parsedItems = parseRssOrAtom(response.data).slice(0, 40);
+    const parsedItems = await fetchAndParseFeed(source.feedUrl);
     const enriched = await enrichNewsItems(parsedItems, source);
 
     await prisma.newsSource.update({

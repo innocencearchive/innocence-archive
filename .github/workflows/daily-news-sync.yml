@@ -1,0 +1,26 @@
+name: Daily News RSS Sync
+
+on:
+  schedule:
+    # Runs daily at 11:00 UTC (6:00 AM EST / 7:00 AM EDT)
+    - cron: '0 11 * * *'
+  workflow_dispatch:
+
+jobs:
+  sync-news:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Trigger Innocence Archive RSS Sync
+        run: |
+          echo "Calling POST /api/news/admin/sources/sync-all..."
+          RESPONSE=$(curl -sS -w "\nHTTP_STATUS:%{http_code}" \
+            -X POST "${{ secrets.API_BASE_URL || 'https://innocence-archive-api.onrender.com/api' }}/news/admin/sources/sync-all" \
+            -H "Content-Type: application/json" \
+            -H "X-Ingest-Key: ${{ secrets.PODCAST_INGEST_KEY }}" \
+            --max-time 120)
+          echo "$RESPONSE"
+          STATUS=$(echo "$RESPONSE" | tail -n1 | sed 's/HTTP_STATUS://')
+          if [ "$STATUS" -lt 200 ] || [ "$STATUS" -ge 300 ]; then
+            echo "News sync failed with HTTP $STATUS"
+            exit 1
+          fi
