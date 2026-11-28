@@ -56,10 +56,17 @@
   - [ ] **National Registry of Exonerations (NRE):** Diff fresh NRE export/listing against `nre_v2/all_nre_individuals_bundle.json` (4,084 individuals) to stage all 2025–2026 additions and updated case fields into `/admin/import`.
   - [ ] **Wikipedia (`List of wrongful convictions in the United States`):** Fetch current Wikipedia table via MediaWiki API and diff against `wikipedia_v2/all_wikipedia_individuals_bundle.json` (339 entries) to capture newly added cases and changed exoneration statuses.
   - [ ] **Innocence Project News & Cases:** Backfill the Spring 2025 → Nov 2026 gap via the Innocence Project WordPress REST API (`/wp-json/wp/v2/news` or paginated RSS) so every article between the 2025 CSV cutoff and the latest live RSS feed is captured and linked.
-- [ ] **Podcasts**:
-  - [ ] Review and verify daily staged episodes from *Wrongful Conviction* in `/admin`.
-  - [ ] Activate *Undisclosed* and *In the Dark* in `scripts/podcast_pipeline/feeds.json` when ready.
-  - [ ] Evaluate and add leads from `docs/media/new podcasts.txt` (*Dead Man Talking*, *Exoneration Nation*, *If Emmett Was Alive Today*, *Murderville* S2).
+- [ ] **Podcasts — Full Episode Backfill & Weekly Update Cadence**:
+  - [ ] **Backfill *Wrongful Conviction* episodes**: Continue off-peak sweeps via `scripts/podcast_pipeline/daily_capture.py` until the full archive is ingested (42 episodes live so far: `#600` down through `#559`; next up `#558`).
+  - [ ] **Backfill episodes for every other podcast series in DB**: Add RSS feeds to `scripts/podcast_pipeline/feeds.json` and ingest episode-level summaries & individual links for *Undisclosed*, *In the Dark*, *Bone Valley*, *Proof*, *Truth & Justice*, and all other tracked series.
+  - [ ] **Weekly multi-series podcast update**: Run a weekly episode capture sweep (automated or scheduled) across all active podcast series so newly released episodes are captured automatically.
+  - [ ] Review and verify staged episodes in `/admin/podcasts` and `/admin/verify`, and periodically check `docs/media/podcasts/future_research_promos.md` for new media leads.
+  - [ ] Evaluate and add leads from `docs/media/new podcasts.txt` (*Dead Man Talking*, *Exoneration Nation*, *If Emmett Was Alive Today*, *Murderville* S2) via `/admin/podcasts`.
+- [ ] **Ongoing Curation Cadence (Weekly / Monthly / Quarterly)**:
+  - [ ] **Weekly**: Review `DRAFT` news stories on `/admin/news` (auto-pulled daily by GitHub Actions), publish relevant stories, and pin urgent Calls for Action to the homepage.
+  - [ ] **Weekly**: Run the multi-series podcast capture update and verify newly staged episodes.
+  - [ ] **Monthly**: Run **Discover New Releases** (`/admin/film/add`), **Discover New Books** (`/admin/book/add`), and **Discover New Podcasts** (`/admin/podcasts`) to catch newly released media.
+  - [ ] **Quarterly**: Run NRE & Wikipedia delta syncs to capture new exonerations and updated case statuses.
 - [ ] **Films, Documentaries & Video Media**:
   - [ ] Review and add leads from `docs/media/new_films.txt` (TCADP list, NYT videos, TED talks) via `/admin/film/add`.
   - [ ] **YouTube Data API v3 Integration (`YOUTUBE_API_KEY`)**: Add a YouTube video search & ingest tab/mode in `/admin/film/add` to import TED talks, NYT Op-Docs, Innocence Project videos, court clips, and YouTube documentaries with thumbnails, channel metadata, and links.
