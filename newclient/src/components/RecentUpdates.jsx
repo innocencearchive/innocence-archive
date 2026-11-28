@@ -38,13 +38,18 @@ const RecentUpdates = ({ updates = [] }) => { // Default to empty array
     switch (update.updateType) {
       case 'PROFILE':
         return `/profile/${update.relatedId}`;
-      case 'MEDIA_ITEM': // Assuming links go to individual items
+      case 'MEDIA_ITEM':
         return `/item/${update.relatedId}`;
-      case 'ORGANIZATION': // Corrected from ORG
+      case 'MEDIA_WORK':
+        if (update.workType === 'BOOK') return `/book/${update.relatedId}`;
+        if (update.workType === 'PODCAST_SERIES') return `/podcast/${update.relatedId}`;
+        return `/film/${update.relatedId}`;
+      case 'ORGANIZATION':
         return `/organization/${update.relatedId}`;
-      // Add cases for MEDIA_WORK if needed: return `/work/${update.relatedId}`;
+      case 'FACTOR':
+        return `/factor/${update.relatedId}`;
       default:
-        return null; // Unknown type or no link needed
+        return null;
     }
   };
 

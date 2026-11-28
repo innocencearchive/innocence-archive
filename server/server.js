@@ -32,8 +32,34 @@ const prisma = new PrismaClient(); // Initialize Prisma Client
 const PORT = process.env.PORT || 3001; // Use port from .env or default to 3001
 
 // --- Middleware ---
-// Enable CORS for all origins (adjust in production later for security)
-app.use(cors());
+app.disable('x-powered-by');
+
+// Restrict CORS to known frontend origins (override/extend via CORS_ALLOWED_ORIGINS env var)
+const defaultAllowedOrigins = [
+  'https://innocencearchive.org',
+  'https://www.innocencearchive.org',
+  'https://innocence-archive-client.onrender.com',
+  'http://localhost:5173',
+  'http://127.0.0.1:5173',
+  'http://localhost:3000',
+];
+const envAllowedOrigins = (process.env.CORS_ALLOWED_ORIGINS || '')
+  .split(',')
+  .map((o) => o.trim())
+  .filter(Boolean);
+const allowedOrigins = new Set([...defaultAllowedOrigins, ...envAllowedOrigins]);
+
+app.use(
+  cors({
+    origin(origin, callback) {
+      // Allow non-browser requests (health checks, podcast/news sync scripts, curl)
+      if (!origin) return callback(null, true);
+      if (allowedOrigins.has(origin)) return callback(null, true);
+      return callback(new Error(`CORS blocked for origin: ${origin}`));
+    },
+    credentials: true,
+  })
+);
 // Enable Express to parse JSON request bodies (15mb limit for admin CSV/JSON import batches)
 app.use(express.json({ limit: '15mb' }));
 
@@ -65,7 +91,6 @@ app.get('/api/test-db', async (req, res) => {
   }
 });
 
-// --- TODO: Add your actual API routes here later ---
 // --- API Routes ---
 app.use('/api/individuals', individualRoutes); 
 app.use('/api/mediaworks', mediaWorksRoutes);

@@ -80,7 +80,6 @@ function AdminNewsPage() {
   const [addingSource, setAddingSource] = useState(false);
   const [checkingSourceId, setCheckingSourceId] = useState(null);
   const [syncingAll, setSyncingAll] = useState(false);
-  const [seedingDefaults, setSeedingDefaults] = useState(false);
   const [uploadingJson, setUploadingJson] = useState(false);
   const [feedPreview, setFeedPreview] = useState(null); // { source, items: [...] }
   const [importingFeed, setImportingFeed] = useState(false);
@@ -282,23 +281,6 @@ function AdminNewsPage() {
       });
     } finally {
       setCheckingSourceId(null);
-    }
-  };
-
-  const handleSeedDefaultSources = async () => {
-    setSeedingDefaults(true);
-    setBanner(null);
-    try {
-      const res = await apiClient.post('/news/admin/sources/seed-defaults');
-      setSources(res.data?.sources || []);
-      setBanner({
-        type: 'success',
-        text: `Configured ${res.data?.upserted || 6} recommended news feeds (Innocence Project, DPIC, EJI, The Marshall Project, The Appeal, Bolts).`,
-      });
-    } catch (err) {
-      setBanner({ type: 'error', text: err.response?.data?.message || 'Failed to seed recommended feeds.' });
-    } finally {
-      setSeedingDefaults(false);
     }
   };
 
@@ -1116,14 +1098,6 @@ function AdminNewsPage() {
                   <Rss className="w-5 h-5" /> Configured News Feeds
                 </h2>
                 <div className="flex flex-wrap items-center gap-2">
-                  <button
-                    type="button"
-                    disabled={seedingDefaults}
-                    onClick={handleSeedDefaultSources}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-gray-700 hover:bg-gray-600 disabled:opacity-50 text-xs font-semibold text-amber-200 border border-gray-600"
-                  >
-                    {seedingDefaults ? 'Configuring...' : '+ Add 6 Recommended Feeds'}
-                  </button>
                   <button
                     type="button"
                     disabled={syncingAll}

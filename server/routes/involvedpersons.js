@@ -50,10 +50,22 @@ router.get('/:id', async (req, res) => {
       },
       // Optional: Include related data if needed later
       include: {
-         mediaItemMentions: true,
-         involvedCases: true,
-         affiliatedOrgs: true
-       }
+        mediaItemMentions: {
+          include: {
+            work: { select: { id: true, title: true, workType: true } },
+            externalLinks: true,
+            individualsFeatured: {
+              where: { isPublished: true },
+              select: { id: true, firstName: true, lastName: true, status: true },
+            },
+          },
+        },
+        involvedCases: {
+          where: { isPublished: true },
+          select: { id: true, firstName: true, lastName: true, status: true },
+        },
+        affiliatedOrgs: true,
+      }
     });
 
     if (singleInvolvedPerson) {
@@ -69,6 +81,6 @@ router.get('/:id', async (req, res) => {
   }
 });
 
-// --- TODO: Add routes for POST (create), PUT (update), DELETE ---
+// Write operations are handled via authenticated /api/admin routes.
 
 module.exports = router; // Export the router so server.js can use it

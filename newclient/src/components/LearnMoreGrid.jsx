@@ -30,21 +30,22 @@ const LearnMoreGrid = ({ mediaItems = [] }) => { // Default to empty array
 
   const podcasts = mediaItems.filter(item => item.work?.workType === 'PODCAST_SERIES');
 
-  // TODO: Determine how to categorize 'Articles' or 'OTHER' types if needed.
-  // const articles = mediaItems.filter(item => ???);
+  const articles = mediaItems.filter(item =>
+    item.work?.workType === 'ACADEMIC_PAPER' ||
+    item.work?.workType === 'NEWS_ARTICLE' ||
+    item.itemMediaType === 'ARTICLE' ||
+    item.itemMediaType === 'ACADEMIC_PAPER'
+  );
 
+  const categorizedIds = new Set([...books, ...films, ...podcasts, ...articles].map((i) => i.id));
+  const otherMedia = mediaItems.filter((item) => !categorizedIds.has(item.id));
 
-  // --- Console Logs for Debugging ---
-  console.log("LearnMoreGrid received mediaItems:", mediaItems);
-  console.log("Filtered Books:", books);
-  // Optional: Log other filters too
-  console.log("Filtered Films:", films);
-  console.log("Filtered Podcasts:", podcasts);
-
-
-  // --- Check if any media exists ---
-  const hasMedia = books.length > 0 || films.length > 0 || podcasts.length > 0;
-  // We'll still render the section header even if no media is found for now
+  const hasMedia =
+    books.length > 0 ||
+    films.length > 0 ||
+    podcasts.length > 0 ||
+    articles.length > 0 ||
+    otherMedia.length > 0;
 
 
   // --- Render Component ---
@@ -83,7 +84,23 @@ const LearnMoreGrid = ({ mediaItems = [] }) => { // Default to empty array
             />
           )}
 
-          {/* Removed Articles card - add back if logic is determined */}
+          {/* Conditionally render MediaCard for Articles & Papers */}
+          {articles.length > 0 && (
+            <MediaCard
+              title="Articles & Papers"
+              icon={Newspaper}
+              items={articles}
+            />
+          )}
+
+          {/* Conditionally render MediaCard for Other Media */}
+          {otherMedia.length > 0 && (
+            <MediaCard
+              title="Other Media"
+              icon={BookOpen}
+              items={otherMedia}
+            />
+          )}
 
         </div>
       ) : (

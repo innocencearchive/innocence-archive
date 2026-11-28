@@ -375,13 +375,61 @@ function shapeGoogleBook(vol, existingMaps) {
   };
 }
 
-// POST /api/admin/external-search/books — Search Google Books by title, author, or ISBN
+function shapeOpenLibraryBook(doc, existingMaps) {
+  const isbn13 = Array.isArray(doc.isbn)
+    ? doc.isbn.find((x) => /^\d{13}$/.test(x)) || doc.isbn[0] || null
+    : null;
+  const coverId = doc.cover_i || null;
+  const thumbnail = coverId ? `https://covers.openlibrary.org/b/id/${coverId}-M.jpg` : null;
+  const workKey = doc.key || null;
+  const previewLink = workKey ? `https://openlibrary.org${workKey}` : null;
+  const existingWorkId = findExistingWorkId(existingMaps, [isbn13, workKey], doc.title || '');
+
+  return {
+    googleBooksId: workKey || isbn13 || normTitle(doc.title),
+    isbn13,
+    title: doc.title || 'Untitled',
+    subtitle: doc.subtitle || '',
+    authors: Array.isArray(doc.author_name) ? doc.author_name.join(', ') : '',
+    publishedYear: doc.first_publish_year || null,
+    publishedDate: doc.first_publish_year ? String(doc.first_publish_year) : '',
+    publisher: Array.isArray(doc.publisher) ? doc.publisher[0] || '' : '',
+    description: Array.isArray(doc.first_sentence) ? doc.first_sentence[0] || '' : (doc.first_sentence || ''),
+    pageCount: doc.number_of_pages_median || null,
+    categories: Array.isArray(doc.subject) ? doc.subject.slice(0, 5) : [],
+    thumbnail,
+    previewLink,
+    webReaderLink: null,
+    buyLink: null,
+    sourceCatalog: 'Open Library',
+    alreadyInDb: Boolean(existingWorkId),
+    existingWorkId,
+  };
+}
+
+async function searchOpenLibrary(query, existingMaps, sort = null, limit = 20) {
+  const params = {
+    q: query,
+    limit,
+    fields: 'key,title,subtitle,author_name,first_publish_year,publisher,isbn,cover_i,number_of_pages_median,subject,first_sentence',
+  };
+  if (sort) params.sort = sort;
+  const olRes = await axios.get('https://openlibrary.org/search.json', {
+    params,
+    headers: { 'User-Agent': 'InnocenceArchiveBot/1.0 (+https://innocencearchive.org)' },
+    timeout: 15000,
+  });
+  return (olRes.data?.docs || []).map((d) => shapeOpenLibraryBook(d, existingMaps));
+}
+
+// POST /api/admin/external-search/books — Search Google Books (with automatic Open Library fallback on 429/403)
 router.post('/books', ...requireAdmin, async (req, res) => {
   const { query } = req.body || {};
   if (!query || typeof query !== 'string' || !query.trim()) {
     return res.status(400).json({ message: 'A search query (title, author, or ISBN) is required.' });
   }
 
+  const existingMaps = await getExistingWorkMaps(['BOOK']);
   try {
     const params = {
       q: query.trim(),
@@ -391,16 +439,21 @@ router.post('/books', ...requireAdmin, async (req, res) => {
     };
     if (GOOGLE_BOOKS_API_KEY) params.key = GOOGLE_BOOKS_API_KEY;
 
-    const [gbRes, existingMaps] = await Promise.all([
-      axios.get(GOOGLE_BOOKS_BASE_URL, { params, timeout: 15000 }),
-      getExistingWorkMaps(['BOOK']),
-    ]);
-
+    const gbRes = await axios.get(GOOGLE_BOOKS_BASE_URL, { params, timeout: 15000 });
     const items = (gbRes.data?.items || []).map((v) => shapeGoogleBook(v, existingMaps));
-    res.json(items);
+    return res.json(items);
   } catch (error) {
-    console.error('Error searching Google Books:', error.response ? error.response.data : error.message);
-    res.status(500).json({ message: 'Failed to search Google Books.' });
+    const status = error.response?.status;
+    console.warn(`Google Books search failed (${status || error.message}); falling back to Open Library.`);
+    try {
+      const fallbackItems = await searchOpenLibrary(query.trim(), existingMaps, null, 20);
+      return res.json(fallbackItems);
+    } catch (olErr) {
+      console.error('Open Library fallback also failed:', olErr.message);
+      return res.status(502).json({
+        message: `Book search failed (Google Books HTTP ${status || 'error'}; Open Library fallback failed). Add GOOGLE_BOOKS_API_KEY in Render env vars to avoid shared-IP rate limits.`,
+      });
+    }
   }
 });
 
@@ -444,6 +497,24 @@ router.get('/discover-books', ...requireAdmin, async (req, res) => {
       }
     }
 
+    // If Google Books rate-limited all queries on shared Render IP, automatically fall back to Open Library
+    if (results.length === 0) {
+      const olResponses = await Promise.allSettled([
+        searchOpenLibrary('wrongful conviction', existingMaps, 'new', 20),
+        searchOpenLibrary('wrongfully convicted', existingMaps, 'new', 20),
+      ]);
+      for (const r of olResponses) {
+        if (r.status !== 'fulfilled') continue;
+        for (const item of r.value) {
+          const dedupKey = normTitle(item.title);
+          if (!dedupKey || seen.has(dedupKey)) continue;
+          seen.add(dedupKey);
+          if (hideExisting && item.alreadyInDb) continue;
+          results.push(item);
+        }
+      }
+    }
+
     results.sort((a, b) => (b.publishedYear || 0) - (a.publishedYear || 0));
 
     res.json({
@@ -452,8 +523,8 @@ router.get('/discover-books', ...requireAdmin, async (req, res) => {
       results: results.slice(0, 40),
     });
   } catch (error) {
-    console.error('Error discovering Google Books:', error.message);
-    res.status(500).json({ message: 'Failed to discover books from Google Books.' });
+    console.error('Error discovering books:', error.message);
+    res.status(500).json({ message: 'Failed to discover books.' });
   }
 });
 

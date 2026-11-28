@@ -75,27 +75,27 @@
 ## Priority 4: Finish Remaining App Placeholders & UI Polish
 *Close out the remaining stubbed views and placeholder links in the live app.*
 
-- [ ] **Real Recent Updates Feed (`server/routes/updates.js`)**: Replace the 5 hardcoded 2025 mock updates with a live database query (e.g., recently verified/published records or an `Updates` model).
-- [ ] **Involved Person Profile (`OtherIndividualProfilePage.jsx`)**: Implement `otherSources` and `relatedPeople` derivation (currently empty placeholder arrays).
+- [x] **Real Recent Updates Feed (`server/routes/updates.js`)**: Replaced the hardcoded 2025 mock updates with live Prisma queries across published individuals, media works, podcast episodes, and organizations.
+- [x] **Involved Person Profile (`OtherIndividualProfilePage.jsx`)**: Derived real deduplicated `otherSources` and `relatedPeople` from `involvedCases` and `mediaItemMentions`.
 - [ ] **Footer Pages (`Footer.jsx`)**: Replace dead `#` links with real content/routes for **About** (drawing from `mission_statement.md`), **Contact**, **Privacy Policy**, and **License (MIT)**.
-- [ ] **Component Polish**:
-  - [ ] `KeyInfo.jsx` — link each contributing factor badge to its `/factor/:id` page.
-  - [ ] `LearnMoreGrid.jsx` — finalize categorization for `ARTICLE` / `OTHER` media item types.
-  - [ ] `RelatedWrongfullyConvictedList.jsx` — display relationship type labels.
-  - [ ] `BookPurchaseInfo.jsx` — refine Amazon purchase link handling if direct URLs are stored.
+- [x] **Component Polish**:
+  - [x] `KeyInfo.jsx` — link each contributing factor badge to its `/factor/:id` page (+ `timeServed` fallback).
+  - [x] `LearnMoreGrid.jsx` — finalize categorization for `ARTICLE` / `OTHER` media item types.
+  - [x] `RelatedWrongfullyConvictedList.jsx` — display relationship type labels.
+  - [x] `BookPurchaseInfo.jsx` — refine Amazon purchase link handling and add Google Play Books link.
 
 ---
 
 ## Priority 5: Security & Repo Housekeeping
 *Quick technical cleanup items.*
 
-- [ ] **Restrict CORS for production (`server/server.js`)**: Replace open `app.use(cors())` with an explicit allowed-origins list from environment variables.
-- [ ] **Remove stray root file**: Delete accidental git log dump `dfsdf` at repo root.
+- [x] **Restrict CORS for production (`server/server.js`)**: Replaced open `app.use(cors())` with an explicit allowed-origins list (extensible via `CORS_ALLOWED_ORIGINS`) and disabled `x-powered-by`.
+- [x] **Remove stray root file**: Deleted accidental git log dump `dfsdf` at repo root.
 - [x] **Fix duplicate route (`newclient/src/App.jsx`)**: Remove the duplicate `<Route path="/login" ... />` entry.
-- [ ] **Clean up obsolete code/docs**:
-  - [ ] Remove unused `newclient/src/components/MockData.jsx` if no longer referenced.
-  - [ ] Clean up outdated `TODO: Add POST/PUT/DELETE` comments in public `server/routes/*.js` files (superseded by `/api/admin`).
-  - [ ] Update `README.txt` (or replace with a current `README.md`) to reflect the actual `newclient/`, `server/`, and `scripts/podcast_pipeline/` architecture.
+- [x] **Clean up obsolete code/docs**:
+  - [x] Removed unused `newclient/src/components/MockData.jsx`.
+  - [x] Cleaned up outdated `TODO: Add POST/PUT/DELETE` comments in public `server/routes/*.js` files (superseded by `/api/admin`).
+  - [x] Replaced outdated `README.txt` with current `README.md` reflecting `newclient/`, `server/`, and `scripts/podcast_pipeline/`.
 
 ---
 

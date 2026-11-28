@@ -83,6 +83,12 @@ const HomePage = () => {
         } else {
           fetchPromises.push(Promise.resolve({ type: 'factors', data: [] }));
         }
+        fetchPromises.push(
+          apiClient
+            .get('/updates?limit=6')
+            .then((response) => ({ type: 'updates', data: response.data || [] }))
+            .catch(() => ({ type: 'updates', data: [] }))
+        );
 
         console.log(`Executing ${fetchPromises.length} fetches for featured content...`);
         const results = await Promise.allSettled(fetchPromises);
@@ -101,6 +107,7 @@ const HomePage = () => {
               case 'film': newMedia.film = data; break;
               case 'org': setFeaturedOrg(data); break;
               case 'factors': setFeaturedFactors(data || []); break;
+              case 'updates': setRecentUpdates(Array.isArray(data) ? data : []); break;
               default: break;
             }
           } else {

@@ -80,28 +80,33 @@ const RelatedWrongfullyConvictedList = ({ individuals, isLoading, error }) => {
 
             const personName = person.firstName || person.lastName ? `${person.firstName || ''} ${person.lastName || ''}`.trim() : 'Unnamed Individual';
             const personStatus = formatStatus(person.status);
-
-            // --- FUTURE ENHANCEMENT ---
-            // If the 'person' object included a 'relationType' (e.g., 'direct', 'group'),
-            // you could display it here. For example:
-            // const relationInfo = person.relationType === 'group' ? ` (Member of ${person.groupName})` : '';
-            // Then append `relationInfo` to the personName or display it on a separate line.
-            // This requires backend API changes and updates to IndividualProfilePage.jsx first.
+            const relationLabel =
+              person.relationshipLabel ||
+              (person.groupName
+                ? `Group: ${person.groupName}`
+                : person.relationType === 'group'
+                  ? 'Group Member'
+                  : person.relationType === 'direct'
+                    ? 'Co-Defendant / Connected Case'
+                    : null);
 
             return (
-              <li key={person.id} className="py-1 border-b border-gray-700 last:border-b-0">
+              <li key={person.id} className="py-1.5 border-b border-gray-700 last:border-b-0">
                 <Link
                   to={`${linkPrefix}/${person.id}`}
                   className="text-gray-300 hover:text-amber-400 transition-colors block"
                 >
-                  {/* Displays Name */}
-                  <div>{personName}</div>
-                  {/* Displays Status if available */}
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-medium">{personName}</span>
+                    {relationLabel && (
+                      <span className="text-[10.5px] px-1.5 py-0.5 rounded bg-gray-800 border border-gray-700 text-amber-300/90 shrink-0">
+                        {relationLabel}
+                      </span>
+                    )}
+                  </div>
                   {personStatus && (
                     <div className="text-xs text-gray-400 mt-0.5">{personStatus}</div>
                   )}
-                  {/* Placeholder for future relationship type display */}
-                  {/* {relationInfo && <div className="text-xs text-gray-500 mt-0.5">{relationInfo}</div>} */}
                 </Link>
               </li>
             );

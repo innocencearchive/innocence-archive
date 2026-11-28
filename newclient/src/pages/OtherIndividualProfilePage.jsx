@@ -60,26 +60,43 @@ function OtherIndividualProfilePage() {
         const data = response.data; 
         setPersonData(data);
 
-        // Log warnings if expected relations are missing from API response
-        if (!data.mediaItemMentions) {
-            console.warn(`API response for person ${id} missing 'mediaItemMentions'. Related Media list will be empty.`);
+        // Derive Related People (published Individuals from involvedCases + mediaItemMentions.individualsFeatured)
+        const peopleMap = new Map();
+        for (const ind of data.involvedCases || []) {
+          if (ind?.id && !peopleMap.has(ind.id)) {
+            peopleMap.set(ind.id, { ...ind, type: 'wc' });
+          }
         }
-        if (!data.affiliatedOrgs) {
-            console.warn(`API response for person ${id} missing 'affiliatedOrgs'. Related Organizations list will be empty.`);
+        for (const mi of data.mediaItemMentions || []) {
+          for (const ind of mi.individualsFeatured || []) {
+            if (ind?.id && !peopleMap.has(ind.id)) {
+              peopleMap.set(ind.id, { ...ind, type: 'wc' });
+            }
+          }
         }
-         if (!data.involvedCases) { // This might be used for deriving relatedPeople
-            console.warn(`API response for person ${id} missing 'involvedCases'. Related People list may be incomplete.`);
-        }
+        setRelatedPeople(Array.from(peopleMap.values()));
 
-        // --- Placeholder Logic for Other Sources & Related People ---
-        // TODO: Implement actual logic using data.mediaItemMentions, data.involvedCases etc.
-        // For example, if otherSources are derived from personData.sourceLinks:
-        // if (data.sourceLinks) { setOtherSources(data.sourceLinks.map(...)); }
-        console.warn("Placeholder: Other Sources data derivation needed.");
-        setOtherSources([]); // Keep as placeholder for now
-
-        console.warn("Placeholder: Related People data derivation needed.");
-        setRelatedPeople([]); // Keep as placeholder for now
+        // Derive Other Sources (externalLinks + sourceUrl from mentioned MediaItems, deduplicated by URL)
+        const sourceMap = new Map();
+        for (const mi of data.mediaItemMentions || []) {
+          if (mi.sourceUrl && !sourceMap.has(mi.sourceUrl)) {
+            sourceMap.set(mi.sourceUrl, {
+              id: `mi-src-${mi.id}`,
+              url: mi.sourceUrl,
+              description: mi.itemTitle || mi.work?.title || 'Media Source',
+            });
+          }
+          for (const link of mi.externalLinks || []) {
+            if (link?.url && !sourceMap.has(link.url)) {
+              sourceMap.set(link.url, {
+                id: link.id || link.url,
+                url: link.url,
+                description: link.description || link.url,
+              });
+            }
+          }
+        }
+        setOtherSources(Array.from(sourceMap.values()));
 
       } catch (err) {
                 console.error("Fetch error for OIP:", err);

@@ -1,8 +1,7 @@
 // src/components/KeyInfo.jsx
 import React from 'react';
-// Removed unused ExternalLink import
-// Removed unused Link import (unless needed for factor links later)
-import { BRONZE_COLOR } from './themeconstants'; // Ensure path is correct
+import { Link } from 'react-router-dom';
+import { BRONZE_COLOR } from './themeconstants';
 
 const KeyInfo = ({ info }) => {
   // Helper function to display N/A for null or undefined values
@@ -47,30 +46,33 @@ const KeyInfo = ({ info }) => {
         </div>
         <div>
           <dt className="inline font-semibold">Time Served:</dt>
-          {/* Use schema field: timeServedYears */}
-          <dd className="inline ml-1">{displayValue(info?.timeServedYears, ' years')}</dd>
+          <dd className="inline ml-1">
+            {info?.timeServed
+              ? info.timeServed
+              : displayValue(info?.timeServedYears, ' years')}
+          </dd>
         </div>
         <div>
           <dt className="inline font-semibold">Crime Category:</dt>
-          {/* Display crime name from the included crimeCategory relation */}
           <dd className="inline ml-1">{displayValue(crimeName)}</dd>
         </div>
         <div>
           <dt className="font-semibold">Contributing Factors:</dt>
           <dd className="ml-1">
             {hasContributingFactors ? (
-              <ul className="list-disc list-inside mt-1">
-                {/* Map over the included contributingFactors array */}
-                {info.contributingFactors.map(factor => (
-                  // Use factor.id and factor.name from the schema model
-                  // TODO: Add link to factor page if available in future
+              <ul className="flex flex-wrap gap-1.5 mt-1.5">
+                {info.contributingFactors.map((factor) => (
                   <li key={factor.id}>
-                    {factor.name || 'Unnamed Factor'}
+                    <Link
+                      to={`/factor/${factor.id}`}
+                      className="inline-block px-2 py-0.5 rounded bg-gray-800 hover:bg-amber-900/60 border border-gray-700 hover:border-amber-600/70 text-xs text-amber-300 transition-colors"
+                    >
+                      {factor.name || 'Unnamed Factor'}
+                    </Link>
                   </li>
                 ))}
               </ul>
             ) : (
-              // Display N/A if no factors are present or included
               'N/A'
             )}
           </dd>

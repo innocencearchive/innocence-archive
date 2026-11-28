@@ -60,7 +60,7 @@ function AdminDashboardPage() {
       tools: [
         {
           name: 'Import Staging Queue',
-          description: 'Initialize core lookup tables, preview CSV/JSON uploads, check duplicates, and commit batches.',
+          description: 'Preview CSV/JSON uploads, check duplicates, and commit batches.',
           path: '/admin/import',
           icon: FileSpreadsheet,
         },

@@ -6,12 +6,10 @@ import { Link } from 'react-router-dom';
 import {
   ArrowLeft,
   Upload,
-  Database,
   CheckCircle2,
   AlertTriangle,
   XCircle,
   GitMerge,
-  RefreshCw,
   FileSpreadsheet,
   Play,
   ShieldCheck,
@@ -30,10 +28,8 @@ const MATCH_BADGE_STYLES = {
 };
 
 function AdminImportPage() {
-  // Core lookup status
+  // Known information sources for datalist autocomplete
   const [coreStatus, setCoreStatus] = useState(null);
-  const [seedingCore, setSeedingCore] = useState(false);
-  const [coreMessage, setCoreMessage] = useState(null);
 
   // Step 1: Upload / Paste config
   const [targetType, setTargetType] = useState('INDIVIDUAL');
@@ -73,22 +69,6 @@ function AdminImportPage() {
   useEffect(() => {
     loadCoreStatus();
   }, []);
-
-  const handleSeedCore = async () => {
-    setSeedingCore(true);
-    setCoreMessage(null);
-    try {
-      const res = await apiClient.post('/admin/import/seed-core');
-      setCoreMessage(
-        `Initialized ${res.data.factorsUpserted} Contributing Factors, ${res.data.crimesUpserted} Crime Categories, and ${res.data.sourcesUpserted} Information Sources.`
-      );
-      await loadCoreStatus();
-    } catch (err) {
-      setCoreMessage(`Error: ${err.response?.data?.message || err.message}`);
-    } finally {
-      setSeedingCore(false);
-    }
-  };
 
   const handleFileChange = (e) => {
     const file = e.target.files?.[0];
@@ -255,44 +235,6 @@ function AdminImportPage() {
             </p>
           </div>
         </div>
-
-        {/* Core Reference Tables Card (Step 0 On-Site) */}
-        <section className={`bg-gray-800 border ${BRONZE_BORDER} rounded-lg p-5`}>
-          <div className="flex flex-wrap items-center justify-between gap-4">
-            <div>
-              <h2 className="text-lg font-semibold text-amber-400 flex items-center">
-                <Database size={18} className="mr-2" /> Core Reference Tables (Step 0)
-              </h2>
-              {coreStatus ? (
-                <div className="flex flex-wrap gap-4 mt-2 text-sm">
-                  <span className={coreStatus.contributingFactors.ready ? 'text-green-400' : 'text-amber-400'}>
-                    Contributing Factors: <strong>{coreStatus.contributingFactors.count}/{coreStatus.contributingFactors.expected}</strong>
-                  </span>
-                  <span className={coreStatus.crimeCategories.ready ? 'text-green-400' : 'text-amber-400'}>
-                    Crime Categories: <strong>{coreStatus.crimeCategories.count}/{coreStatus.crimeCategories.expected}</strong>
-                  </span>
-                  <span className={coreStatus.informationSources.ready ? 'text-green-400' : 'text-amber-400'}>
-                    Information Sources: <strong>{coreStatus.informationSources.count}</strong>
-                  </span>
-                </div>
-              ) : (
-                <p className="text-xs text-gray-400 mt-1">Checking lookup table status...</p>
-              )}
-              {coreMessage && (
-                <p className="text-xs text-green-300 mt-2">{coreMessage}</p>
-              )}
-            </div>
-            <button
-              type="button"
-              onClick={handleSeedCore}
-              disabled={seedingCore}
-              className="inline-flex items-center px-4 py-2 text-sm font-semibold rounded-md bg-amber-600 hover:bg-amber-700 disabled:opacity-50 text-white"
-            >
-              <RefreshCw size={15} className={`mr-2 ${seedingCore ? 'animate-spin' : ''}`} />
-              {seedingCore ? 'Initializing...' : 'Initialize Core Lookup Tables'}
-            </button>
-          </div>
-        </section>
 
         {/* Commit Result Banner */}
         {commitResult && (

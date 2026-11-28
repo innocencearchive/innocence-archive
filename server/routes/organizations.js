@@ -187,6 +187,6 @@ router.get('/:id/externalsources', validateOrgId, async (req, res) => {
 });
 
 
-// --- TODO: Add routes for POST (create), PUT (update), DELETE ---
+// Write operations are handled via authenticated /api/admin routes.
 
 module.exports = router; // Export the router so server.js can use it

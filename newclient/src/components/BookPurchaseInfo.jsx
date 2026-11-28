@@ -13,12 +13,13 @@ const BookPurchaseInfo = ({ details, externalId }) => {
     // Construct WorldCat link if ISBN (externalId) is available
     const worldcatUrl = externalId ? `https://www.worldcat.org/isbn/${externalId}` : null;
 
+    const directAmazonUrl = details?.amazonPurchaseUrl || details?.amazonPurchaseUrl_api || null;
     const amazonUrl =
-        details?.amazonPurchaseUrl ||
-        details?.amazonPurchaseUrl_api ||
-        (externalId ? `https://www.amazon.com/s?k=${externalId}&i=stripbooks` : null);
+        directAmazonUrl ||
+        (externalId ? `https://www.amazon.com/s?k=${encodeURIComponent(externalId)}&i=stripbooks` : null);
 
     const previewLink = details?.googleBooksPreviewLink || details?.googleBooksPreviewLink_api || null;
+    const googleBuyLink = details?.googleBooksBuyLink || details?.googleBooksBuyLink_api || null;
     const rawRetailAmt = details?.retailPriceAmount ?? details?.retailPriceAmount_api;
     const rawRetailCur = details?.retailPriceCurrency || details?.retailPriceCurrency_api;
     const rawListAmt = details?.listPriceAmount ?? details?.listPriceAmount_api;
@@ -66,6 +67,19 @@ const BookPurchaseInfo = ({ details, externalId }) => {
                 </a>
             )}
 
+            {googleBuyLink && (
+                <a
+                    href={googleBuyLink}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="flex items-center text-amber-500 hover:text-amber-400 transition-colors"
+                >
+                    <DollarSignIcon size={16} className="mr-2" />
+                    Buy on Google Play Books
+                    <ExternalLinkIcon size={14} className="ml-1 opacity-70" />
+                </a>
+            )}
+
             {amazonUrl && (
                 <a
                     href={amazonUrl}
@@ -74,7 +88,7 @@ const BookPurchaseInfo = ({ details, externalId }) => {
                     className="flex items-center text-amber-500 hover:text-amber-400 transition-colors"
                 >
                     <img src="https://upload.wikimedia.org/wikipedia/commons/a/a9/Amazon_logo.svg" alt="Amazon" className="h-4 mr-2 filter invert dark:filter-none" />
-                    Find on Amazon
+                    {directAmazonUrl ? 'Buy on Amazon' : 'Find on Amazon'}
                     <ExternalLinkIcon size={14} className="ml-1 opacity-70" />
                 </a>
             )}

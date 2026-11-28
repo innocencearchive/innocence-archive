@@ -190,7 +190,6 @@ router.get('/:workId/organizations', validateWorkId, async (req, res) => {
     }
 });
 
-// --- TODO: Add routes for POST (create), PUT (update), DELETE ---
-// --- TODO: Add route for /api/mediaworks/:workId/othersources if needed (currently handled by mediaitems.js for item-specific sources) ---
+// Write operations are handled via authenticated /api/admin routes.
 
 module.exports = router;

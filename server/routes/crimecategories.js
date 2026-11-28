@@ -67,6 +67,6 @@ router.get('/:id', async (req, res) => {
   }
 });
 
-// --- TODO: Add routes for POST (create), PUT (update), DELETE if needed ---
+// Write operations are handled via authenticated /api/admin routes.
 
 module.exports = router; // Export the router so server.js can use it
