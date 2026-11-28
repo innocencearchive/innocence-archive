@@ -152,7 +152,7 @@ function AdminDashboardPage() {
     { name: 'Organization', icon: Building2, path: '/admin/manage/organizations?action=add' },
     { name: 'Book (Google Books)', icon: BookOpen, path: '/admin/book/add' },
     { name: 'Film / Series (TMDB)', icon: Film, path: '/admin/film/add' },
-    { name: 'Podcast Series', icon: Radio, path: '/admin/manage/mediaworks?workType=PODCAST_SERIES&action=add' },
+    { name: 'Podcast Series', icon: Radio, path: '/admin/podcasts?tab=add' },
     { name: 'Media Item', icon: Mic, path: '/admin/manage/mediaitems?action=add' },
   ];
 

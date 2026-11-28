@@ -528,4 +528,182 @@ router.get('/discover-books', ...requireAdmin, async (req, res) => {
   }
 });
 
+// ============================================================================
+// PODCASTS (Apple Podcasts / iTunes Search API — Free, Zero API Key)
+// ============================================================================
+
+const ITUNES_SEARCH_URL = 'https://itunes.apple.com/search';
+
+function shapePodcastResult(item, existingMaps) {
+  const collectionId = item.collectionId ? String(item.collectionId) : null;
+  const title = (item.collectionName || item.trackName || 'Untitled Podcast').trim();
+  const feedUrl = item.feedUrl || null;
+  const yearMatch = String(item.releaseDate || '').match(/\b(19\d{2}|20\d{2})\b/);
+  const latestYear = yearMatch ? parseInt(yearMatch[1], 10) : null;
+
+  const existingWorkId = findExistingWorkId(
+    existingMaps,
+    [collectionId, feedUrl],
+    title
+  );
+
+  return {
+    collectionId: collectionId || normTitle(title),
+    title,
+    creatorName: item.artistName || '',
+    artworkUrl: item.artworkUrl600 || item.artworkUrl100 || null,
+    feedUrl,
+    applePodcastsUrl: item.collectionViewUrl || item.trackViewUrl || null,
+    episodeCount: item.trackCount || null,
+    latestYear,
+    genres: Array.isArray(item.genres) ? item.genres.filter((g) => g !== 'Podcasts') : [],
+    alreadyInDb: Boolean(existingWorkId),
+    existingWorkId,
+  };
+}
+
+function stripXmlHtml(str) {
+  if (!str) return '';
+  return str
+    .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/gi, '$1')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;|&apos;/g, "'")
+    .replace(/&nbsp;/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+// POST /api/admin/external-search/podcasts — Search Apple Podcasts by title, host, or topic
+router.post('/podcasts', ...requireAdmin, async (req, res) => {
+  const { query } = req.body;
+  if (!query || typeof query !== 'string' || !query.trim()) {
+    return res.status(400).json({ message: 'Search query is required.' });
+  }
+
+  try {
+    const [itunesRes, existingMaps] = await Promise.all([
+      axios.get(ITUNES_SEARCH_URL, {
+        params: {
+          term: query.trim(),
+          media: 'podcast',
+          entity: 'podcast',
+          limit: 25,
+          country: 'US',
+        },
+        timeout: 15000,
+      }),
+      getExistingWorkMaps(['PODCAST_SERIES']),
+    ]);
+
+    const items = Array.isArray(itunesRes.data?.results) ? itunesRes.data.results : [];
+    const results = items.map((item) => shapePodcastResult(item, existingMaps));
+    res.json({ results });
+  } catch (error) {
+    console.error('Error searching Apple Podcasts:', error.message);
+    res.status(502).json({ message: 'Failed to search Apple Podcasts.' });
+  }
+});
+
+// GET /api/admin/external-search/discover-podcasts — Discover wrongful-conviction podcasts not yet in DB
+router.get('/discover-podcasts', ...requireAdmin, async (req, res) => {
+  const hideExisting = req.query.hideExisting !== 'false';
+  const queries = [
+    'wrongful conviction',
+    'wrongfully convicted',
+    'innocence project',
+    'exonerated',
+    'false confession',
+  ];
+
+  try {
+    const existingMaps = await getExistingWorkMaps(['PODCAST_SERIES']);
+    const responses = await Promise.allSettled(
+      queries.map((term) =>
+        axios.get(ITUNES_SEARCH_URL, {
+          params: {
+            term,
+            media: 'podcast',
+            entity: 'podcast',
+            limit: 15,
+            country: 'US',
+          },
+          timeout: 15000,
+        })
+      )
+    );
+
+    const seen = new Set();
+    const results = [];
+    for (const r of responses) {
+      if (r.status !== 'fulfilled') continue;
+      for (const item of r.value.data?.results || []) {
+        const shaped = shapePodcastResult(item, existingMaps);
+        const dedupKey = normTitle(shaped.title);
+        if (!dedupKey || seen.has(dedupKey)) continue;
+        seen.add(dedupKey);
+        if (hideExisting && shaped.alreadyInDb) continue;
+        results.push(shaped);
+      }
+    }
+
+    results.sort((a, b) => (b.latestYear || 0) - (a.latestYear || 0) || (b.episodeCount || 0) - (a.episodeCount || 0));
+
+    res.json({
+      totalFound: results.length,
+      queriesUsed: queries,
+      results: results.slice(0, 40),
+    });
+  } catch (error) {
+    console.error('Error discovering podcasts:', error.message);
+    res.status(500).json({ message: 'Failed to discover podcasts.' });
+  }
+});
+
+// POST /api/admin/external-search/podcast-feed-preview — Fetch show description & recent episodes from RSS feed
+router.post('/podcast-feed-preview', ...requireAdmin, async (req, res) => {
+  const { feedUrl } = req.body;
+  if (!feedUrl || typeof feedUrl !== 'string' || !/^https?:\/\//i.test(feedUrl.trim())) {
+    return res.status(400).json({ message: 'A valid http(s) feedUrl is required.' });
+  }
+
+  try {
+    const response = await axios.get(feedUrl.trim(), {
+      timeout: 12000,
+      maxContentLength: 2 * 1024 * 1024,
+      responseType: 'text',
+      headers: { 'User-Agent': 'InnocenceArchiveBot/1.0' },
+    });
+    const xml = String(response.data || '');
+    const channelSection = xml.split(/<item[\s>]/i)[0] || xml;
+
+    const descMatch =
+      channelSection.match(/<itunes:summary[^>]*>([\s\S]*?)<\/itunes:summary>/i) ||
+      channelSection.match(/<description[^>]*>([\s\S]*?)<\/description>/i);
+    const description = descMatch ? stripXmlHtml(descMatch[1]).slice(0, 2000) : '';
+
+    const linkMatch = channelSection.match(/<link[^>]*>([\s\S]*?)<\/link>/i);
+    const websiteUrl = linkMatch ? stripXmlHtml(linkMatch[1]) : '';
+
+    // Grab up to 5 latest episode titles/dates so admin can judge relevance
+    const itemBlocks = xml.split(/<item[\s>]/i).slice(1, 6);
+    const recentEpisodes = itemBlocks.map((block) => {
+      const t = block.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+      const d = block.match(/<pubDate[^>]*>([\s\S]*?)<\/pubDate>/i);
+      return {
+        title: t ? stripXmlHtml(t[1]) : '(Untitled)',
+        pubDate: d ? stripXmlHtml(d[1]) : '',
+      };
+    });
+
+    res.json({ description, websiteUrl, recentEpisodes });
+  } catch (error) {
+    console.warn('Could not preview podcast RSS feed:', error.message);
+    res.json({ description: '', websiteUrl: '', recentEpisodes: [] });
+  }
+});
+
 module.exports = router;
