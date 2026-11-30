@@ -402,6 +402,8 @@ def process_episode(
     client: genai.Client,
     models_to_try: List[str],
     exhausted_models: set,
+    model_503_streaks: dict,
+    model_cooldowns: dict,
     feed_cfg: dict,
     feed_link: str,
     entry,
@@ -456,16 +458,28 @@ def process_episode(
         uploaded_file = client.files.upload(file=str(temp_mp3))
         uploaded_file = wait_for_gemini_file(client, uploaded_file)
 
-        active_models = [m for m in models_to_try if m not in exhausted_models]
-        if not active_models:
+        available_models = [m for m in models_to_try if m not in exhausted_models]
+        if not available_models:
             raise QuotaExhaustedError(f"All configured models exhausted for today: {', '.join(models_to_try)}")
+
+        # Prioritize healthy (non-cooldown) models first; keep cooled-down models at the back
+        # so if the active model hits 429 or 503 we immediately wake them up to max all daily tokens.
+        healthy_models = [m for m in available_models if model_cooldowns.get(m, 0) <= 0]
+        cooled_models = [m for m in available_models if model_cooldowns.get(m, 0) > 0]
+        for m in list(model_cooldowns.keys()):
+            if model_cooldowns[m] > 0:
+                model_cooldowns[m] -= 1
+        ordered_candidates = healthy_models + cooled_models
+        if cooled_models and healthy_models:
+            print(f"  Smart rotation: trying {', '.join(healthy_models)} first ({', '.join(cooled_models)} cooling down from 503s)")
 
         response = None
         last_err = None
         all_quota_exhausted = True
-        for candidate_model in active_models:
+        for candidate_model in ordered_candidates:
             print(f"  Transcribing & extracting with {candidate_model}...")
             backoff_503 = [20]
+            model_had_503 = False
             for attempt in range(2):
                 try:
                     response = client.models.generate_content(
@@ -476,6 +490,8 @@ def process_episode(
                             response_schema=PodcastExtraction,
                         ),
                     )
+                    model_503_streaks[candidate_model] = 0
+                    model_cooldowns[candidate_model] = 0
                     break
                 except Exception as gen_err:
                     last_err = gen_err
@@ -493,6 +509,7 @@ def process_episode(
                         break
                     if is_transient_unavailable_error(gen_err):
                         all_quota_exhausted = False
+                        model_had_503 = True
                         if attempt < len(backoff_503):
                             wait_s = backoff_503[attempt]
                             print(f"  {candidate_model} busy (503/timeout). Retrying once in {wait_s}s...")
@@ -503,6 +520,11 @@ def process_episode(
                     raise
             if response is not None:
                 break
+            if model_had_503 and candidate_model not in exhausted_models:
+                model_503_streaks[candidate_model] = model_503_streaks.get(candidate_model, 0) + 1
+                if model_503_streaks[candidate_model] >= 2:
+                    model_cooldowns[candidate_model] = 5
+                    print(f"  Demoting {candidate_model} behind fallback for 5 episodes after {model_503_streaks[candidate_model]} consecutive 503s (will auto-wake if fallback exhausts quota).")
 
         if response is None:
             if all_quota_exhausted or all(m in exhausted_models for m in models_to_try):
@@ -589,7 +611,7 @@ def process_episode(
 def main():
     load_dotenv(BASE_DIR / ".env")
     parser = argparse.ArgumentParser(description="Daily podcast capture & Gemini extraction.")
-    parser.add_argument("--limit", type=int, default=5, help="Max new episodes to process per run (default: 5).")
+    parser.add_argument("--limit", type=int, default=40, help="Max new episodes to process per run (default: 40).")
     parser.add_argument("--delay", type=int, default=15, help="Seconds to pause between episodes for Free Tier TPM safety (default: 15).")
     parser.add_argument("--model", type=str, default="", help="Override GEMINI_MODEL for this run (disables fallback when explicitly set).")
     parser.add_argument("--dry-run", action="store_true", help="Save JSON locally to staged/ instead of posting to API.")
@@ -609,6 +631,8 @@ def main():
         # Preserve order, deduplicate
         models_to_try = list(dict.fromkeys(models_to_try))
     exhausted_models: set = set()
+    model_503_streaks: dict = {}
+    model_cooldowns: dict = {}
     print(f"Model rotation order: {' -> '.join(models_to_try)}")
     api_base_url = os.environ.get("API_BASE_URL", "http://localhost:3001/api")
     ingest_key = os.environ.get("PODCAST_INGEST_KEY", "")
@@ -681,6 +705,8 @@ def main():
                     client=client,
                     models_to_try=models_to_try,
                     exhausted_models=exhausted_models,
+                    model_503_streaks=model_503_streaks,
+                    model_cooldowns=model_cooldowns,
                     feed_cfg=feed_cfg,
                     feed_link=parsed.feed.get("link", ""),
                     entry=entry,
