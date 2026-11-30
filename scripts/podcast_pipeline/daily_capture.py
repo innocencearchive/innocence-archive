@@ -714,6 +714,10 @@ def main():
                     return
             except Exception as err:
                 print(f"  Error processing '{entry.get('title')}': {err}")
+                err_text = str(err)
+                if any(tok in err_text for tok in ("403", "PERMISSION_DENIED", "API_KEY_INVALID", "reported as leaked")):
+                    print("  Aborting run immediately: Gemini API key was rejected (403/invalid/leaked). Update GEMINI_API_KEY in scripts/podcast_pipeline/.env and retry.")
+                    return
                 if is_network_offline_error(err):
                     consecutive_network_errors += 1
                     if consecutive_network_errors >= 3:
