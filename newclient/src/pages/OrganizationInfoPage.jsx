@@ -148,10 +148,10 @@ function OrganizationInfoPage() {
         };
 
         fetchRelated('individuals', setWrongfullyConvicted, setLoadingWC, setErrorWC, 'Wrongfully Convicted');
-        fetchRelated('mediaappearances', setMentionedInMedia, setLoadingMedia, setErrorMedia, 'Mentioned In Media');
+        fetchRelated('media', setMentionedInMedia, setLoadingMedia, setErrorMedia, 'Mentioned In Media');
         fetchRelated('involvedpersons', setOtherInvolvedPersons, setLoadingOIPs, setErrorOIPs, 'Other Involved Persons');
-        fetchRelated('relatedorganizations', setRelatedOrganizationsData, setLoadingOrgs, setErrorOrgs, 'Related Organizations');
-        fetchRelated('sourcelinks', setExternalSourcesData, setLoadingSources, setErrorSources, 'External Sources');
+        fetchRelated('relatedorgs', setRelatedOrganizationsData, setLoadingOrgs, setErrorOrgs, 'Related Organizations');
+        fetchRelated('externalsources', setExternalSourcesData, setLoadingSources, setErrorSources, 'External Sources');
 
     }, [orgData, loadingOrg, errorOrg]);
 

@@ -81,17 +81,22 @@ router.get('/:id', validateOrgId, async (req, res) => {
 
 // --- NEW Sub-Routes for Related Data ---
 
-// GET /api/organizations/:id/individuals (Fetches related WC individuals)
+// GET /api/organizations/:id/individuals (Fetches related published WC individuals)
 router.get('/:id/individuals', validateOrgId, async (req, res) => {
     const orgId = req.orgId;
     console.log(`Request received for GET /api/organizations/${orgId}/individuals`);
     try {
         const orgWithIndividuals = await prisma.organization.findUnique({
             where: { id: orgId },
-            select: { involvedCases: true } // Select only the related Individuals (WC)
+            select: {
+                involvedCases: {
+                    where: { isPublished: true },
+                    orderBy: [{ lastName: 'asc' }, { firstName: 'asc' }],
+                },
+            },
         });
         if (orgWithIndividuals) {
-            res.json(orgWithIndividuals.involvedCases || []); // Return the array or empty array
+            res.json(orgWithIndividuals.involvedCases || []);
         } else {
             res.status(404).json({ message: `Organization with ID ${orgId} not found` });
         }
@@ -101,18 +106,19 @@ router.get('/:id/individuals', validateOrgId, async (req, res) => {
     }
 });
 
-// GET /api/organizations/:id/media (Fetches related media mentions)
-router.get('/:id/media', validateOrgId, async (req, res) => {
+// GET /api/organizations/:id/media (and alias /mediaappearances)
+const handleGetOrgMedia = async (req, res) => {
     const orgId = req.orgId;
     console.log(`Request received for GET /api/organizations/${orgId}/media`);
     try {
         const orgWithMedia = await prisma.organization.findUnique({
             where: { id: orgId },
             select: {
-                mediaItemMentions: { // Select the related MediaItems
-                    include: { work: true } // Include parent MediaWork for context (title, type) if needed by frontend
-                }
-            }
+                mediaItemMentions: {
+                    include: { work: true },
+                    orderBy: { releaseDate: 'desc' },
+                },
+            },
         });
         if (orgWithMedia) {
             res.json(orgWithMedia.mediaItemMentions || []);
@@ -123,7 +129,9 @@ router.get('/:id/media', validateOrgId, async (req, res) => {
         console.error(`Error fetching media for organization ${orgId}:`, error);
         res.status(500).json({ message: 'Failed to fetch related media', error: 'Internal server error' });
     }
-});
+};
+router.get('/:id/media', validateOrgId, handleGetOrgMedia);
+router.get('/:id/mediaappearances', validateOrgId, handleGetOrgMedia);
 
 // GET /api/organizations/:id/involvedpersons (Fetches related OIPs)
 router.get('/:id/involvedpersons', validateOrgId, async (req, res) => {
@@ -132,7 +140,7 @@ router.get('/:id/involvedpersons', validateOrgId, async (req, res) => {
     try {
         const orgWithPersons = await prisma.organization.findUnique({
             where: { id: orgId },
-            select: { affiliatedPersons: true } // Select only the related InvolvedPersons (OIPs)
+            select: { affiliatedPersons: true },
         });
         if (orgWithPersons) {
             res.json(orgWithPersons.affiliatedPersons || []);
@@ -145,18 +153,27 @@ router.get('/:id/involvedpersons', validateOrgId, async (req, res) => {
     }
 });
 
-// GET /api/organizations/:id/relatedorgs (Fetches related organizations)
-router.get('/:id/relatedorgs', validateOrgId, async (req, res) => {
+// GET /api/organizations/:id/relatedorgs (and alias /relatedorganizations — merges both directions of self-relation)
+const handleGetRelatedOrgs = async (req, res) => {
     const orgId = req.orgId;
     console.log(`Request received for GET /api/organizations/${orgId}/relatedorgs`);
     try {
         const orgWithRelatedOrgs = await prisma.organization.findUnique({
             where: { id: orgId },
-            // Select the field defined in your schema for the M2M self-relation
-            select: { relatedOrganizations: true }
+            select: {
+                relatedOrganizations: true,
+                relatedToOrganizations: true,
+            },
         });
         if (orgWithRelatedOrgs) {
-            res.json(orgWithRelatedOrgs.relatedOrganizations || []);
+            const seen = new Map();
+            for (const o of [
+                ...(orgWithRelatedOrgs.relatedOrganizations || []),
+                ...(orgWithRelatedOrgs.relatedToOrganizations || []),
+            ]) {
+                if (o && o.id !== orgId && !seen.has(o.id)) seen.set(o.id, o);
+            }
+            res.json(Array.from(seen.values()));
         } else {
             res.status(404).json({ message: `Organization with ID ${orgId} not found` });
         }
@@ -164,16 +181,18 @@ router.get('/:id/relatedorgs', validateOrgId, async (req, res) => {
         console.error(`Error fetching related organizations for organization ${orgId}:`, error);
         res.status(500).json({ message: 'Failed to fetch related organizations', error: 'Internal server error' });
     }
-});
+};
+router.get('/:id/relatedorgs', validateOrgId, handleGetRelatedOrgs);
+router.get('/:id/relatedorganizations', validateOrgId, handleGetRelatedOrgs);
 
-// GET /api/organizations/:id/externalsources (Fetches related external links)
-router.get('/:id/externalsources', validateOrgId, async (req, res) => {
+// GET /api/organizations/:id/externalsources (and alias /sourcelinks)
+const handleGetExternalSources = async (req, res) => {
     const orgId = req.orgId;
     console.log(`Request received for GET /api/organizations/${orgId}/externalsources`);
     try {
         const orgWithLinks = await prisma.organization.findUnique({
             where: { id: orgId },
-            select: { externalLinks: true } // Select the related OrganizationLinks
+            select: { externalLinks: true },
         });
         if (orgWithLinks) {
             res.json(orgWithLinks.externalLinks || []);
@@ -184,7 +203,9 @@ router.get('/:id/externalsources', validateOrgId, async (req, res) => {
         console.error(`Error fetching external sources for organization ${orgId}:`, error);
         res.status(500).json({ message: 'Failed to fetch external sources', error: 'Internal server error' });
     }
-});
+};
+router.get('/:id/externalsources', validateOrgId, handleGetExternalSources);
+router.get('/:id/sourcelinks', validateOrgId, handleGetExternalSources);
 
 
 // Write operations are handled via authenticated /api/admin routes.

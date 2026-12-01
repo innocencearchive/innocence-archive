@@ -23,13 +23,20 @@ const getMediaIcon = (type) => {
 // Helper to determine link path (assumes item has 'id' and potentially 'workId' or a type indicator)
 // This logic might need refinement based on your API data structure for media mentions
 const getMediaLink = (item) => {
-    // Example logic: If it has a workId and itemTitle, link to item, else link to work
-    if (item.workId && item.itemTitle) {
-        return `/item/${item.id}`; // Link to MediaItemPage
+    const workType = item.work?.workType;
+    const itemType = item.itemMediaType;
+    const workId = item.workId || item.work?.id;
+
+    if (itemType === 'PODCAST_EPISODE' || itemType === 'TV_EPISODE') {
+        return `/item/${item.id}`;
     }
-    // If it only has a title (likely a MediaWork) or workId is missing
-    return `/work/${item.workId || item.id}`; // Link to MediaWorkPage (fallback to item.id if workId missing)
-    // Adjust based on how your API returns media mentions (is it Items or Works?)
+    if (workId) {
+        if (workType === 'BOOK') return `/book/${workId}`;
+        if (workType === 'FILM' || workType === 'DOCUMENTARY') return `/film/${workId}`;
+        if (item.itemTitle && workType === 'PODCAST_SERIES') return `/item/${item.id}`;
+        return `/media/${workId}`;
+    }
+    return `/item/${item.id}`;
 };
 
 
