@@ -359,7 +359,10 @@ router.delete('/individuals/:id', async (req, res) => {
 router.get('/mediaworks', async (req, res) => {
   const { search, workType, unverifiedOnly } = req.query;
   const where = {};
-  if (workType) where.workType = workType;
+  if (workType) {
+    const types = String(workType).split(',').map((t) => t.trim()).filter(Boolean);
+    where.workType = types.length > 1 ? { in: types } : types[0];
+  }
   if (unverifiedOnly === 'true') where.verificationStatus = { not: 'VERIFIED' };
   if (search && search.trim()) {
     const q = search.trim();
@@ -450,11 +453,30 @@ router.get('/mediaworks/:id', async (req, res) => {
       include: {
         streamingProviders: true,
         bookPurchaseDetails: true,
+        items: {
+          orderBy: { id: 'asc' },
+          include: {
+            individualsFeatured: {
+              select: { id: true, firstName: true, lastName: true, caseLocationState: true },
+            },
+          },
+        },
         _count: { select: { items: true } },
       },
     });
     if (!work) return res.status(404).json({ message: 'MediaWork not found.' });
-    res.json(work);
+
+    // Deduplicate linked individuals across items (for books/films/docs, usually the primary item)
+    const indMap = new Map();
+    for (const item of work.items || []) {
+      for (const ind of item.individualsFeatured || []) {
+        if (!indMap.has(ind.id)) indMap.set(ind.id, ind);
+      }
+    }
+    res.json({
+      ...work,
+      linkedIndividuals: Array.from(indMap.values()),
+    });
   } catch (error) {
     handlePrismaError(res, error, 'MediaWork');
   }
@@ -546,6 +568,10 @@ router.put('/mediaworks/:id', async (req, res) => {
     const rawProviders = req.body.streamingProviders ?? req.body.streaming_providers;
     const providers = Array.isArray(rawProviders) ? normalizeStreamingProviders(rawProviders) : null;
     const bpdData = buildBookPurchaseData(req.body.bookPurchaseDetails);
+    const hasIndIds = Array.isArray(req.body.individualIds);
+    const indIds = hasIndIds
+      ? [...new Set(req.body.individualIds.map((n) => parseInt(n, 10)).filter((n) => !Number.isNaN(n)))]
+      : null;
 
     const updated = await prisma.mediaWork.update({
       where: { id },
@@ -567,8 +593,49 @@ router.put('/mediaworks/:id', async (req, res) => {
             }
           : {}),
       },
-      include: { streamingProviders: true, bookPurchaseDetails: true },
+      include: {
+        streamingProviders: true,
+        bookPurchaseDetails: true,
+        items: { orderBy: { id: 'asc' }, select: { id: true, itemTitle: true } },
+      },
     });
+
+    if (hasIndIds) {
+      // Find primary MediaItem (matching work title or first item); create one if none exists and links were provided
+      const primaryItem =
+        updated.items.find((it) => it.itemTitle?.trim().toLowerCase() === updated.title.trim().toLowerCase()) ||
+        (updated.workType !== 'PODCAST_SERIES' ? updated.items[0] : null);
+
+      if (primaryItem) {
+        await prisma.mediaItem.update({
+          where: { id: primaryItem.id },
+          data: {
+            individualsFeatured: { set: indIds.map((indId) => ({ id: indId })) },
+          },
+        });
+      } else if (indIds.length > 0) {
+        await prisma.mediaItem.create({
+          data: {
+            workId: updated.id,
+            itemTitle: updated.title,
+            itemMediaType: defaultItemTypeForWork(updated.workType),
+            summaryNotes: updated.summaryNotes || null,
+            aiGenerated: false,
+            verificationStatus: updated.verificationStatus || 'VERIFIED',
+            ingestionSource: 'admin_edit_link',
+            individualsFeatured: { connect: indIds.map((indId) => ({ id: indId })) },
+          },
+        });
+      }
+
+      if (indIds.length > 0) {
+        await prisma.individual.updateMany({
+          where: { id: { in: indIds }, nreOnly: true },
+          data: { nreOnly: false, isPublished: true },
+        });
+      }
+    }
+
     res.json(updated);
   } catch (error) {
     handlePrismaError(res, error, 'MediaWork');

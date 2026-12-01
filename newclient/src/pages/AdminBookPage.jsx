@@ -20,6 +20,8 @@ import {
   User,
   X,
   CheckCircle2,
+  Edit3,
+  Database,
 } from 'lucide-react';
 import apiClient from '../apiClient';
 import { BRONZE_COLOR, BRONZE_BORDER } from '../components/themeconstants';
@@ -46,6 +48,7 @@ function AdminBookPage() {
   const navigate = useNavigate();
 
   const [mode, setMode] = useState('search'); // 'search' | 'review'
+  const [editingWorkId, setEditingWorkId] = useState(null);
   const [searchTerm, setSearchTerm] = useState('');
   const [results, setResults] = useState([]);
   const [resultsHeading, setResultsHeading] = useState('Google Books Search Results');
@@ -54,6 +57,11 @@ function AdminBookPage() {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState(null);
   const [successMessage, setSuccessMessage] = useState(null);
+
+  // Edit Existing in Archive search
+  const [archiveSearch, setArchiveSearch] = useState('');
+  const [archiveResults, setArchiveResults] = useState([]);
+  const [searchingArchive, setSearchingArchive] = useState(false);
 
   const [bookData, setBookData] = useState(EMPTY_BOOK);
 
@@ -152,6 +160,61 @@ function AdminBookPage() {
     setMode('review');
   };
 
+  const loadExistingBook = async (workId) => {
+    setLoading(true);
+    setError(null);
+    setSuccessMessage(null);
+    try {
+      const res = await apiClient.get(`/admin/mediaworks/${workId}`);
+      const w = res.data;
+      const bpd = w.bookPurchaseDetails || {};
+      setEditingWorkId(w.id);
+      setBookData({
+        title: w.title || '',
+        subtitle: bpd.subtitle || '',
+        creatorName: w.creatorName || '',
+        publicationOrReleaseYear: w.publicationOrReleaseYear ? String(w.publicationOrReleaseYear) : '',
+        publisherOrNetwork: w.publisherOrNetwork || '',
+        focusOrTheme: w.focusOrTheme || '',
+        summaryNotes: w.summaryNotes || '',
+        imagePath: w.imagePath || '',
+        externalId: w.externalId || '',
+        sourceUrl: w.sourceUrl || '',
+        pageCount: bpd.pageCount ? String(bpd.pageCount) : '',
+        googleBooksPreviewLink: bpd.googleBooksPreviewLink || '',
+        googleBooksWebReaderLink: bpd.googleBooksWebReaderLink || '',
+        googleBooksBuyLink: bpd.googleBooksBuyLink || '',
+        googleBooksCategories: bpd.googleBooksCategories || [],
+      });
+      setLinkedIndividuals(w.linkedIndividuals || []);
+      setMode('review');
+    } catch (err) {
+      setError(err.response?.data?.message || 'Failed to load existing book from archive.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    const q = archiveSearch.trim();
+    if (q.length < 2) {
+      setArchiveResults([]);
+      return;
+    }
+    setSearchingArchive(true);
+    const t = setTimeout(async () => {
+      try {
+        const res = await apiClient.get(`/admin/mediaworks?workType=BOOK&search=${encodeURIComponent(q)}`);
+        setArchiveResults((res.data || []).slice(0, 12));
+      } catch {
+        setArchiveResults([]);
+      } finally {
+        setSearchingArchive(false);
+      }
+    }, 250);
+    return () => clearTimeout(t);
+  }, [archiveSearch]);
+
   const handleSaveBook = async (e) => {
     e.preventDefault();
     setSaving(true);
@@ -172,9 +235,9 @@ function AdminBookPage() {
       externalId: bookData.externalId,
       sourceUrl: bookData.sourceUrl || bookData.googleBooksPreviewLink || null,
       sourcingCredit: 'Book metadata sourced from Google Books.',
-      ingestionSource: 'admin_book_google_books',
+      ingestionSource: editingWorkId ? 'admin_book_edit' : 'admin_book_google_books',
       aiGenerated: false,
-      verificationStatus: 'UNVERIFIED',
+      verificationStatus: editingWorkId ? 'VERIFIED' : 'UNVERIFIED',
       individualIds: linkedIndividuals.map((i) => i.id),
       bookPurchaseDetails: {
         subtitle: bookData.subtitle || null,
@@ -187,17 +250,23 @@ function AdminBookPage() {
     };
 
     try {
-      const res = await apiClient.post('/admin/mediaworks', payload);
+      const res = editingWorkId
+        ? await apiClient.put(`/admin/mediaworks/${editingWorkId}`, payload)
+        : await apiClient.post('/admin/mediaworks', payload);
       const saved = res.data;
       setSuccessMessage(
-        `Book "${saved.title}" added to archive (ID #${saved.id})${
-          linkedIndividuals.length ? ` and linked to ${linkedIndividuals.length} individual(s)` : ''
-        }!`
+        editingWorkId
+          ? `Book "${saved.title}" updated (ID #${saved.id})${
+              linkedIndividuals.length ? ` — ${linkedIndividuals.length} linked individual(s)` : ''
+            }.`
+          : `Book "${saved.title}" added to archive (ID #${saved.id})${
+              linkedIndividuals.length ? ` and linked to ${linkedIndividuals.length} individual(s)` : ''
+            }!`
       );
+      setEditingWorkId(null);
       setBookData(EMPTY_BOOK);
       setLinkedIndividuals([]);
       setMode('search');
-      // Mark as already in archive in the current list
       setResults((prev) =>
         prev.map((r) =>
           r.title === saved.title ? { ...r, alreadyInDb: true, existingWorkId: saved.id } : r
@@ -218,10 +287,12 @@ function AdminBookPage() {
           <div>
             <h1 className={`text-2xl md:text-3xl font-semibold ${BRONZE_COLOR}`}>
               {mode === 'search'
-                ? 'Books Ingest & Discovery (Google Books)'
-                : bookData.title
-                  ? `Review & Add Book: ${bookData.title}`
-                  : 'Add Book Manually'}
+                ? 'Books Ingest & Discovery (Non-Fiction)'
+                : editingWorkId
+                  ? `Edit Existing Book (#${editingWorkId}): ${bookData.title}`
+                  : bookData.title
+                    ? `Review & Add Book: ${bookData.title}`
+                    : 'Add Book Manually'}
             </h1>
             <p className="text-xs text-gray-400 mt-0.5">
               Search Google Books by title, author, or ISBN, or discover newly published wrongful-conviction books not yet in your archive.
@@ -273,6 +344,7 @@ function AdminBookPage() {
                   onClick={() => {
                     const cleaned = searchTerm.trim();
                     const isIsbn = /^(?:97[89])?[\d-]{9,16}[\dXx]$/.test(cleaned);
+                    setEditingWorkId(null);
                     setBookData({
                       ...EMPTY_BOOK,
                       title: isIsbn ? '' : cleaned,
@@ -290,6 +362,51 @@ function AdminBookPage() {
                 </button>
               </div>
             </form>
+
+            {/* Edit Existing Book in Archive */}
+            <div className="p-4 bg-gray-900/60 border border-gray-700 rounded-lg space-y-2">
+              <label className="block text-xs font-semibold text-amber-300 flex items-center gap-1.5">
+                <Database size={14} /> Edit Existing Book in Your Archive (link individuals or update details)
+              </label>
+              <div className="relative">
+                <input
+                  type="text"
+                  value={archiveSearch}
+                  onChange={(e) => setArchiveSearch(e.target.value)}
+                  placeholder="Type title or author of an existing book in your DB..."
+                  className="w-full p-2 bg-gray-800 border border-gray-700 rounded text-sm text-white focus:outline-none focus:ring-1 focus:ring-amber-500"
+                />
+                {searchingArchive && (
+                  <Loader2 size={15} className="animate-spin text-amber-400 absolute right-3 top-2.5" />
+                )}
+              </div>
+              {archiveResults.length > 0 && (
+                <ul className="divide-y divide-gray-800 bg-gray-800 border border-gray-700 rounded max-h-48 overflow-y-auto text-xs">
+                  {archiveResults.map((w) => (
+                    <li key={w.id} className="flex items-center justify-between px-3 py-2 hover:bg-gray-700/60">
+                      <div className="min-w-0 pr-2">
+                        <span className="font-semibold text-gray-100">{w.title}</span>
+                        <span className="text-gray-400 ml-2">
+                          {w.creatorName ? `by ${w.creatorName}` : ''}
+                          {w.publicationOrReleaseYear ? ` (${w.publicationOrReleaseYear})` : ''}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setArchiveSearch('');
+                          setArchiveResults([]);
+                          loadExistingBook(w.id);
+                        }}
+                        className="px-2.5 py-1 bg-amber-600 hover:bg-amber-700 text-white rounded text-xs font-medium shrink-0 inline-flex items-center gap-1"
+                      >
+                        <Edit3 size={12} /> Edit
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
 
             {(loading || discovering) && (
               <div className="py-10 text-center">
@@ -373,10 +490,19 @@ function AdminBookPage() {
                       </div>
                       <button
                         type="button"
-                        onClick={() => handleSelectBook(b)}
-                        className="py-1.5 px-3 bg-sky-600 hover:bg-sky-700 text-white text-xs font-medium rounded-md self-center shrink-0"
+                        onClick={() => {
+                          if (b.alreadyInDb && b.existingWorkId) {
+                            loadExistingBook(b.existingWorkId);
+                          } else {
+                            setEditingWorkId(null);
+                            handleSelectBook(b);
+                          }
+                        }}
+                        className={`py-1.5 px-3 text-white text-xs font-medium rounded-md self-center shrink-0 ${
+                          b.alreadyInDb ? 'bg-amber-600 hover:bg-amber-700' : 'bg-sky-600 hover:bg-sky-700'
+                        }`}
                       >
-                        {b.alreadyInDb ? 'View / Re-import' : 'Select & Ingest'}
+                        {b.alreadyInDb ? 'Edit Existing' : 'Select & Ingest'}
                       </button>
                     </li>
                   ))}

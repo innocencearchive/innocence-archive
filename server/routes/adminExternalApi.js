@@ -82,9 +82,14 @@ router.post('/film', ...requireAdmin, async (req, res) => {
       getExistingWorkMaps(['FILM', 'DOCUMENTARY', 'DOCUSERIES', 'TV_SERIES']),
     ]);
 
-    const rawResults = (tmdbResponse.data?.results || []).filter(
-      (r) => r.media_type === 'movie' || r.media_type === 'tv'
-    );
+    const FICTION_GENRE_IDS = new Set([16, 14, 878, 10765, 27]); // Animation, Fantasy, Sci-Fi, Sci-Fi & Fantasy, Horror
+    const rawResults = (tmdbResponse.data?.results || []).filter((r) => {
+      if (r.media_type !== 'movie' && r.media_type !== 'tv') return false;
+      const gids = Array.isArray(r.genre_ids) ? r.genre_ids : [];
+      // Always keep documentaries (99); exclude clearly fictional genres
+      if (gids.includes(99)) return true;
+      return !gids.some((g) => FICTION_GENRE_IDS.has(g));
+    });
 
     const simplified = rawResults.map((item) => {
       const title = item.media_type === 'tv' ? item.name : item.title;
@@ -101,6 +106,8 @@ router.post('/film', ...requireAdmin, async (req, res) => {
         release_date: releaseDate || '',
         overview: item.overview || '',
         poster_path: item.poster_path || null,
+        genre_ids: item.genre_ids || [],
+        isDocumentary: Array.isArray(item.genre_ids) && item.genre_ids.includes(99),
         alreadyInDb: Boolean(existingWorkId),
         existingWorkId,
       };
@@ -163,11 +170,14 @@ router.get('/discover-films', ...requireAdmin, async (req, res) => {
     ]);
 
     const kwQuery = keywordIds.join('|');
+    // Limit discovery to non-fiction Documentaries (TMDB genre 99) and exclude fictional genres
     const [moviesRes, tvRes] = await Promise.all([
       axios.get(`${TMDB_BASE_URL}/discover/movie`, {
         params: {
           api_key: TMDB_API_KEY,
           with_keywords: kwQuery,
+          with_genres: '99',
+          without_genres: '16,14,878,27',
           sort_by: 'primary_release_date.desc',
           'primary_release_date.lte': today,
           include_adult: false,
@@ -180,6 +190,8 @@ router.get('/discover-films', ...requireAdmin, async (req, res) => {
         params: {
           api_key: TMDB_API_KEY,
           with_keywords: kwQuery,
+          with_genres: '99',
+          without_genres: '16,10765',
           sort_by: 'first_air_date.desc',
           'first_air_date.lte': today,
           include_adult: false,
@@ -440,13 +452,17 @@ router.post('/books', ...requireAdmin, async (req, res) => {
     if (GOOGLE_BOOKS_API_KEY) params.key = GOOGLE_BOOKS_API_KEY;
 
     const gbRes = await axios.get(GOOGLE_BOOKS_BASE_URL, { params, timeout: 15000 });
-    const items = (gbRes.data?.items || []).map((v) => shapeGoogleBook(v, existingMaps));
+    const items = (gbRes.data?.items || [])
+      .map((v) => shapeGoogleBook(v, existingMaps))
+      .filter((b) => !isFictionBook(b));
     return res.json(items);
   } catch (error) {
     const status = error.response?.status;
     console.warn(`Google Books search failed (${status || error.message}); falling back to Open Library.`);
     try {
-      const fallbackItems = await searchOpenLibrary(query.trim(), existingMaps, null, 20);
+      const fallbackItems = (await searchOpenLibrary(query.trim(), existingMaps, null, 20)).filter(
+        (b) => !isFictionBook(b)
+      );
       return res.json(fallbackItems);
     } catch (olErr) {
       console.error('Open Library fallback also failed:', olErr.message);
@@ -457,14 +473,22 @@ router.post('/books', ...requireAdmin, async (req, res) => {
   }
 });
 
-// GET /api/admin/external-search/discover-books — Discover newest wrongful-conviction books not yet in DB
+// Non-fiction filter for Google Books & Open Library results
+const FICTION_BOOK_RE = /\b(fiction|novels?|mystery|thrillers?|romance|fantasy|sci-fi|science fiction|comics?|graphic novels?|suspense|detective stories|young adult fiction|juvenile fiction)\b/i;
+function isFictionBook(book) {
+  const cats = Array.isArray(book?.categories) ? book.categories : [];
+  if (cats.some((c) => /\bnon[\s-]?fiction\b/i.test(String(c)))) return false;
+  return cats.some((c) => FICTION_BOOK_RE.test(String(c)));
+}
+
+// GET /api/admin/external-search/discover-books — Discover newest non-fiction wrongful-conviction books not yet in DB
 router.get('/discover-books', ...requireAdmin, async (req, res) => {
   const hideExisting = req.query.hideExisting !== 'false';
   const queries = [
-    '"wrongful conviction"',
-    '"wrongfully convicted"',
-    '"exonerated" prison memoir',
-    '"innocence project" exoneration',
+    '"wrongful conviction" -subject:fiction',
+    '"wrongfully convicted" -subject:fiction',
+    '"exonerated" prison memoir -subject:fiction',
+    '"innocence project" exoneration -subject:fiction',
   ];
 
   try {
@@ -489,6 +513,7 @@ router.get('/discover-books', ...requireAdmin, async (req, res) => {
       if (r.status !== 'fulfilled') continue;
       for (const vol of r.value.data?.items || []) {
         const shaped = shapeGoogleBook(vol, existingMaps);
+        if (isFictionBook(shaped)) continue;
         const dedupKey = normTitle(shaped.title);
         if (!dedupKey || seen.has(dedupKey)) continue;
         seen.add(dedupKey);
@@ -506,6 +531,7 @@ router.get('/discover-books', ...requireAdmin, async (req, res) => {
       for (const r of olResponses) {
         if (r.status !== 'fulfilled') continue;
         for (const item of r.value) {
+          if (isFictionBook(item)) continue;
           const dedupKey = normTitle(item.title);
           if (!dedupKey || seen.has(dedupKey)) continue;
           seen.add(dedupKey);
@@ -577,7 +603,13 @@ function stripXmlHtml(str) {
     .trim();
 }
 
-// POST /api/admin/external-search/podcasts — Search Apple Podcasts by title, host, or topic
+const FICTION_PODCAST_RE = /\b(fiction|comedy fiction|drama|science fiction|audio drama)\b/i;
+function isFictionPodcast(p) {
+  const genres = Array.isArray(p?.genres) ? p.genres : [];
+  return genres.some((g) => FICTION_PODCAST_RE.test(String(g)));
+}
+
+// POST /api/admin/external-search/podcasts — Search Apple Podcasts by title, host, or topic (non-fiction only)
 router.post('/podcasts', ...requireAdmin, async (req, res) => {
   const { query } = req.body;
   if (!query || typeof query !== 'string' || !query.trim()) {
@@ -600,7 +632,9 @@ router.post('/podcasts', ...requireAdmin, async (req, res) => {
     ]);
 
     const items = Array.isArray(itunesRes.data?.results) ? itunesRes.data.results : [];
-    const results = items.map((item) => shapePodcastResult(item, existingMaps));
+    const results = items
+      .map((item) => shapePodcastResult(item, existingMaps))
+      .filter((p) => !isFictionPodcast(p));
     res.json({ results });
   } catch (error) {
     console.error('Error searching Apple Podcasts:', error.message);
@@ -608,7 +642,7 @@ router.post('/podcasts', ...requireAdmin, async (req, res) => {
   }
 });
 
-// GET /api/admin/external-search/discover-podcasts — Discover wrongful-conviction podcasts not yet in DB
+// GET /api/admin/external-search/discover-podcasts — Discover non-fiction wrongful-conviction podcasts not yet in DB
 router.get('/discover-podcasts', ...requireAdmin, async (req, res) => {
   const hideExisting = req.query.hideExisting !== 'false';
   const queries = [
@@ -642,6 +676,7 @@ router.get('/discover-podcasts', ...requireAdmin, async (req, res) => {
       if (r.status !== 'fulfilled') continue;
       for (const item of r.value.data?.results || []) {
         const shaped = shapePodcastResult(item, existingMaps);
+        if (isFictionPodcast(shaped)) continue;
         const dedupKey = normTitle(shaped.title);
         if (!dedupKey || seen.has(dedupKey)) continue;
         seen.add(dedupKey);

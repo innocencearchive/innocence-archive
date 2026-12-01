@@ -22,6 +22,7 @@ import {
   X,
   Rss,
   AlertTriangle,
+  Database,
 } from 'lucide-react';
 import apiClient from '../apiClient';
 import { BRONZE_COLOR, BRONZE_BORDER } from '../components/themeconstants';
@@ -48,6 +49,7 @@ function AdminPodcastsPage() {
 
   // --- Tab 1: Discover & Ingest State ---
   const [ingestMode, setIngestMode] = useState('search'); // 'search' | 'review'
+  const [editingWorkId, setEditingWorkId] = useState(null);
   const [searchTerm, setSearchTerm] = useState('');
   const [results, setResults] = useState([]);
   const [resultsHeading, setResultsHeading] = useState('Apple Podcasts Search Results');
@@ -61,6 +63,11 @@ function AdminPodcastsPage() {
   const [indSearch, setIndSearch] = useState('');
   const [indResults, setIndResults] = useState([]);
   const [successMessage, setSuccessMessage] = useState(null);
+
+  // Edit Existing in Archive search
+  const [archiveSearch, setArchiveSearch] = useState('');
+  const [archiveResults, setArchiveResults] = useState([]);
+  const [searchingArchive, setSearchingArchive] = useState(false);
 
   // --- Tab 2: Pipeline Monitor State ---
   const [data, setData] = useState({ configuredFeeds: [], series: [], recentEpisodes: [] });
@@ -192,6 +199,59 @@ function AdminPodcastsPage() {
     }
   };
 
+  const loadExistingPodcast = async (workId) => {
+    setError(null);
+    setSuccessMessage(null);
+    setLoadingFeedPreview(true);
+    try {
+      const res = await apiClient.get(`/admin/mediaworks/${workId}`);
+      const w = res.data;
+      setEditingWorkId(w.id);
+      setPodcastData({
+        title: w.title || '',
+        creatorName: w.creatorName || '',
+        publisherOrNetwork: w.publisherOrNetwork || '',
+        publicationOrReleaseYear: w.publicationOrReleaseYear ? String(w.publicationOrReleaseYear) : '',
+        focusOrTheme: w.focusOrTheme || '',
+        summaryNotes: w.summaryNotes || '',
+        imagePath: w.imagePath || '',
+        externalId: w.externalId || '',
+        sourceUrl: w.sourceUrl || '',
+        feedUrl: '',
+      });
+      setLinkedIndividuals(w.linkedIndividuals || []);
+      setRecentFeedEpisodes([]);
+      setActiveTab('discover');
+      setIngestMode('review');
+    } catch (err) {
+      setError(err.response?.data?.message || 'Failed to load existing podcast series.');
+    } finally {
+      setLoadingFeedPreview(false);
+    }
+  };
+
+  useEffect(() => {
+    const q = archiveSearch.trim();
+    if (q.length < 2) {
+      setArchiveResults([]);
+      return;
+    }
+    setSearchingArchive(true);
+    const t = setTimeout(async () => {
+      try {
+        const res = await apiClient.get(
+          `/admin/mediaworks?workType=PODCAST_SERIES&search=${encodeURIComponent(q)}`
+        );
+        setArchiveResults((res.data || []).slice(0, 12));
+      } catch {
+        setArchiveResults([]);
+      } finally {
+        setSearchingArchive(false);
+      }
+    }, 250);
+    return () => clearTimeout(t);
+  }, [archiveSearch]);
+
   const handleSavePodcast = async (e) => {
     e.preventDefault();
     if (!podcastData.title.trim()) {
@@ -217,18 +277,25 @@ function AdminPodcastsPage() {
       sourceUrl: podcastData.sourceUrl.trim() || podcastData.feedUrl.trim() || null,
       aiGenerated: false,
       verificationStatus: 'VERIFIED',
-      ingestionSource: 'admin_apple_podcasts_ingest',
+      ingestionSource: editingWorkId ? 'admin_podcast_edit' : 'admin_apple_podcasts_ingest',
       individualIds: linkedIndividuals.map((i) => i.id),
     };
 
     try {
-      const res = await apiClient.post('/admin/mediaworks', payload);
+      const res = editingWorkId
+        ? await apiClient.put(`/admin/mediaworks/${editingWorkId}`, payload)
+        : await apiClient.post('/admin/mediaworks', payload);
       const saved = res.data;
       setSuccessMessage(
-        `Saved podcast series "${saved.title}" (ID #${saved.id})${
-          linkedIndividuals.length ? ` and linked ${linkedIndividuals.length} individual(s)` : ''
-        }.`
+        editingWorkId
+          ? `Updated podcast series "${saved.title}" (ID #${saved.id})${
+              linkedIndividuals.length ? ` — ${linkedIndividuals.length} linked individual(s)` : ''
+            }.`
+          : `Saved podcast series "${saved.title}" (ID #${saved.id})${
+              linkedIndividuals.length ? ` and linked ${linkedIndividuals.length} individual(s)` : ''
+            }.`
       );
+      setEditingWorkId(null);
       setIngestMode('search');
       setPodcastData(EMPTY_PODCAST);
       setLinkedIndividuals([]);
@@ -367,6 +434,7 @@ function AdminPodcastsPage() {
                     <button
                       type="button"
                       onClick={() => {
+                        setEditingWorkId(null);
                         setPodcastData({ ...EMPTY_PODCAST, title: searchTerm.trim() });
                         setLinkedIndividuals([]);
                         setRecentFeedEpisodes([]);
@@ -381,6 +449,50 @@ function AdminPodcastsPage() {
                     </button>
                   </div>
                 </form>
+
+                {/* Edit Existing Podcast Series in Archive */}
+                <div className="p-4 bg-gray-900/60 border border-gray-700 rounded-lg space-y-2">
+                  <label className="block text-xs font-semibold text-amber-300 flex items-center gap-1.5">
+                    <Database size={14} /> Edit Existing Podcast Series in Your Archive (link individuals or update details)
+                  </label>
+                  <div className="relative">
+                    <input
+                      type="text"
+                      value={archiveSearch}
+                      onChange={(e) => setArchiveSearch(e.target.value)}
+                      placeholder="Type title or host of an existing podcast series in your DB..."
+                      className="w-full p-2 bg-gray-800 border border-gray-700 rounded text-sm text-white focus:outline-none focus:ring-1 focus:ring-amber-500"
+                    />
+                    {searchingArchive && (
+                      <Loader2 size={15} className="animate-spin text-amber-400 absolute right-3 top-2.5" />
+                    )}
+                  </div>
+                  {archiveResults.length > 0 && (
+                    <ul className="divide-y divide-gray-800 bg-gray-800 border border-gray-700 rounded max-h-48 overflow-y-auto text-xs">
+                      {archiveResults.map((w) => (
+                        <li key={w.id} className="flex items-center justify-between px-3 py-2 hover:bg-gray-700/60">
+                          <div className="min-w-0 pr-2">
+                            <span className="font-semibold text-gray-100">{w.title}</span>
+                            <span className="text-gray-400 ml-2">
+                              {w.creatorName ? `by ${w.creatorName}` : ''}
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setArchiveSearch('');
+                              setArchiveResults([]);
+                              loadExistingPodcast(w.id);
+                            }}
+                            className="px-2.5 py-1 bg-amber-600 hover:bg-amber-700 text-white rounded text-xs font-medium shrink-0 inline-flex items-center gap-1"
+                          >
+                            <Edit3 size={12} /> Edit
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
 
                 {(searching || discovering) && (
                   <div className="py-10 text-center">
@@ -462,10 +574,19 @@ function AdminPodcastsPage() {
                           </div>
                           <button
                             type="button"
-                            onClick={() => handleSelectPodcast(p)}
-                            className="py-1.5 px-3 bg-sky-600 hover:bg-sky-700 text-white text-xs font-medium rounded-md self-center shrink-0"
+                            onClick={() => {
+                              if (p.alreadyInDb && p.existingWorkId) {
+                                loadExistingPodcast(p.existingWorkId);
+                              } else {
+                                setEditingWorkId(null);
+                                handleSelectPodcast(p);
+                              }
+                            }}
+                            className={`py-1.5 px-3 text-white text-xs font-medium rounded-md self-center shrink-0 ${
+                              p.alreadyInDb ? 'bg-amber-600 hover:bg-amber-700' : 'bg-sky-600 hover:bg-sky-700'
+                            }`}
                           >
-                            {p.alreadyInDb ? 'View / Re-import' : 'Select & Ingest'}
+                            {p.alreadyInDb ? 'Edit Existing' : 'Select & Ingest'}
                           </button>
                         </li>
                       ))}
@@ -477,7 +598,11 @@ function AdminPodcastsPage() {
               <form onSubmit={handleSavePodcast} className="space-y-4">
                 <div className="flex items-center justify-between border-b border-gray-700 pb-3">
                   <h2 className="text-lg font-semibold text-amber-300">
-                    {podcastData.title ? `Review & Add Podcast: ${podcastData.title}` : 'Add Podcast Series Manually'}
+                    {editingWorkId
+                      ? `Edit Existing Podcast (#${editingWorkId}): ${podcastData.title}`
+                      : podcastData.title
+                        ? `Review & Add Podcast: ${podcastData.title}`
+                        : 'Add Podcast Series Manually'}
                   </h2>
                   <button
                     type="button"
@@ -710,14 +835,25 @@ function AdminPodcastsPage() {
               ) : (
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
                   {data.series.map((s) => (
-                    <div key={s.id} className="p-3 bg-gray-900 border border-gray-700 rounded text-xs space-y-1">
-                      <div className="font-semibold text-gray-100">{s.title}</div>
-                      <div className="text-gray-400">{s.publisherOrNetwork || s.creatorName || '—'}</div>
-                      <div className="text-gray-300">
-                        <strong>{s.totalEpisodes}</strong> episode(s)
-                        {s.unverifiedEpisodes > 0 && (
-                          <span className="ml-2 text-amber-400">({s.unverifiedEpisodes} unverified)</span>
-                        )}
+                    <div key={s.id} className="p-3 bg-gray-900 border border-gray-700 rounded text-xs space-y-1 flex flex-col justify-between">
+                      <div className="space-y-1">
+                        <div className="font-semibold text-gray-100">{s.title}</div>
+                        <div className="text-gray-400">{s.publisherOrNetwork || s.creatorName || '—'}</div>
+                        <div className="text-gray-300">
+                          <strong>{s.totalEpisodes}</strong> episode(s)
+                          {s.unverifiedEpisodes > 0 && (
+                            <span className="ml-2 text-amber-400">({s.unverifiedEpisodes} unverified)</span>
+                          )}
+                        </div>
+                      </div>
+                      <div className="pt-2">
+                        <button
+                          type="button"
+                          onClick={() => loadExistingPodcast(s.id)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-gray-800 hover:bg-gray-700 border border-gray-700 text-amber-300 text-[11px] font-medium"
+                        >
+                          <Edit3 size={11} /> Edit Series
+                        </button>
                       </div>
                     </div>
                   ))}
