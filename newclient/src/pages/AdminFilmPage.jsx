@@ -6,6 +6,7 @@ import { Search, Film, Save, XCircle, AlertTriangle, Loader2, Edit3, PlusSquare,
 import { useAuth } from '../contexts/AuthContext';
 import apiClient from '../apiClient';
 import { BRONZE_COLOR, BRONZE_BORDER } from '../components/themeconstants';
+import AdminIndividualPicker from '../components/AdminIndividualPicker';
 
 // TMDB Image Base URL (for constructing full image paths)
 const TMDB_IMAGE_BASE_URL = 'https://image.tmdb.org/t/p/';
@@ -628,55 +629,11 @@ function AdminFilmPage() {
       </div>
 
       {/* Link Featured Individuals (available for both new and existing films/docs) */}
-      <div className="p-3.5 bg-gray-900/60 border border-gray-700 rounded-md space-y-2">
-        <label className="block text-sm font-medium text-amber-300">
-          Link Featured Individuals (optional)
-        </label>
-        {linkedIndividuals.length > 0 && (
-          <div className="flex flex-wrap gap-1.5">
-            {linkedIndividuals.map((ind) => (
-              <span key={ind.id} className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-950/70 border border-amber-600/60 text-amber-200 text-xs">
-                <User size={11} /> {ind.firstName} {ind.lastName}
-                <button
-                  type="button"
-                  onClick={() => setLinkedIndividuals((prev) => prev.filter((x) => x.id !== ind.id))}
-                  className="ml-0.5 text-amber-400 hover:text-white"
-                >
-                  <X size={11} />
-                </button>
-              </span>
-            ))}
-          </div>
-        )}
-        <input
-          type="text"
-          value={indSearch}
-          onChange={(e) => setIndSearch(e.target.value)}
-          placeholder="Type an individual's name to link (e.g., Gregory Kelley)..."
-          className="w-full p-2 bg-gray-800 border border-gray-700 rounded text-xs text-white"
-        />
-        {indResults.length > 0 && (
-          <div className="max-h-32 overflow-y-auto divide-y divide-gray-800 bg-gray-800 border border-gray-700 rounded text-xs">
-            {indResults.map((hit) => (
-              <button
-                key={hit.id}
-                type="button"
-                onClick={() => {
-                  if (!linkedIndividuals.some((x) => x.id === hit.id)) {
-                    setLinkedIndividuals((prev) => [...prev, hit]);
-                  }
-                  setIndSearch('');
-                  setIndResults([]);
-                }}
-                className="w-full text-left px-2.5 py-1.5 hover:bg-gray-700 text-gray-200 flex justify-between"
-              >
-                <span>{hit.firstName} {hit.lastName}</span>
-                <span className="text-gray-400">{hit.caseLocationState || ''}</span>
-              </button>
-            ))}
-          </div>
-        )}
-      </div>
+      <AdminIndividualPicker
+        linkedIndividuals={linkedIndividuals}
+        onChange={setLinkedIndividuals}
+        placeholder="Type an individual's name to link (e.g., Gregory Kelley)..."
+      />
 
       {/* Display Streaming Providers */}
       {filmData.streaming_providers && filmData.streaming_providers.length > 0 && (

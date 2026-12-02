@@ -737,25 +737,51 @@ function AdminRecordInspectorModal({
                             className="px-2 py-1 bg-gray-900 border border-gray-700 rounded text-xs text-white w-44"
                           />
                         </div>
-                        <div className="max-h-36 overflow-y-auto grid grid-cols-1 sm:grid-cols-2 gap-1 pr-1">
+                        <div
+                          className={`max-h-48 overflow-y-auto grid gap-1 pr-1 ${
+                            field.lookupKey === 'individuals' ? 'grid-cols-1' : 'grid-cols-1 sm:grid-cols-2'
+                          }`}
+                        >
                           {filteredOpts.slice(0, 120).map((o) => {
                             const label = field.optionLabel ? field.optionLabel(o) : o.name || o.title || `#${o.id}`;
                             const checked = selectedIds.includes(o.id);
+                            const indUrl =
+                              field.lookupKey === 'individuals'
+                                ? o.isPublished && !o.nreOnly
+                                  ? `/profile/${o.id}`
+                                  : `/admin/manage/individuals?search=${encodeURIComponent(
+                                      [o.firstName, o.lastName].filter(Boolean).join(' ') || String(o.id)
+                                    )}`
+                                : null;
                             return (
-                              <label
+                              <div
                                 key={o.id}
-                                className={`flex items-center gap-1.5 px-2 py-1 rounded text-xs cursor-pointer ${
+                                title={o.summaryNotes || label}
+                                className={`flex items-center justify-between gap-1.5 px-2 py-1 rounded text-xs ${
                                   checked ? 'bg-amber-950/60 text-amber-200' : 'text-gray-300 hover:bg-gray-800'
                                 }`}
                               >
-                                <input
-                                  type="checkbox"
-                                  checked={checked}
-                                  onChange={() => toggleMultiselect(field.name, o.id)}
-                                  className="accent-amber-500"
-                                />
-                                <span className="truncate">{label}</span>
-                              </label>
+                                <label className="flex items-center gap-1.5 cursor-pointer flex-1 min-w-0">
+                                  <input
+                                    type="checkbox"
+                                    checked={checked}
+                                    onChange={() => toggleMultiselect(field.name, o.id)}
+                                    className="accent-amber-500 shrink-0"
+                                  />
+                                  <span className="truncate">{label}</span>
+                                </label>
+                                {indUrl && (
+                                  <a
+                                    href={indUrl}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    title="Open individual record in new tab"
+                                    className="text-sky-400 hover:text-sky-300 shrink-0 p-0.5"
+                                  >
+                                    <ExternalLink size={12} />
+                                  </a>
+                                )}
+                              </div>
                             );
                           })}
                         </div>

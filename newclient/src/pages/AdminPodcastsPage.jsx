@@ -28,6 +28,7 @@ import {
 import apiClient from '../apiClient';
 import { BRONZE_COLOR, BRONZE_BORDER } from '../components/themeconstants';
 import AdminRecordInspectorModal from '../components/AdminRecordInspectorModal';
+import AdminIndividualPicker from '../components/AdminIndividualPicker';
 
 const EMPTY_PODCAST = {
   title: '',
@@ -753,63 +754,12 @@ function AdminPodcastsPage() {
                 )}
 
                 {/* Link Featured Individuals */}
-                <div className="border-t border-gray-700 pt-4 space-y-2">
-                  <label className="block text-xs font-semibold text-amber-300">
-                    Link Featured Individual(s) (optional — ideal for single-case investigative podcasts)
-                  </label>
-                  {linkedIndividuals.length > 0 && (
-                    <div className="flex flex-wrap gap-1.5">
-                      {linkedIndividuals.map((ind) => (
-                        <span
-                          key={ind.id}
-                          className="inline-flex items-center gap-1 px-2 py-1 rounded bg-amber-950/60 border border-amber-700 text-xs text-amber-200"
-                        >
-                          <User size={12} /> {ind.firstName} {ind.lastName}
-                          <button
-                            type="button"
-                            onClick={() => setLinkedIndividuals((prev) => prev.filter((x) => x.id !== ind.id))}
-                            className="text-amber-400 hover:text-white ml-1"
-                          >
-                            <X size={12} />
-                          </button>
-                        </span>
-                      ))}
-                    </div>
-                  )}
-                  <div className="relative">
-                    <input
-                      type="text"
-                      value={indSearch}
-                      onChange={(e) => setIndSearch(e.target.value)}
-                      placeholder="Type an individual's name to link..."
-                      className="w-full p-2 bg-gray-700 border border-gray-600 rounded text-sm text-white"
-                    />
-                    {indResults.length > 0 && (
-                      <ul className="absolute z-20 left-0 right-0 mt-1 bg-gray-900 border border-gray-700 rounded-md shadow-xl max-h-48 overflow-y-auto divide-y divide-gray-800 text-xs">
-                        {indResults.map((ind) => (
-                          <li key={ind.id}>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                if (!linkedIndividuals.some((x) => x.id === ind.id)) {
-                                  setLinkedIndividuals((prev) => [...prev, ind]);
-                                }
-                                setIndSearch('');
-                                setIndResults([]);
-                              }}
-                              className="w-full text-left px-3 py-2 hover:bg-gray-800 text-gray-200 flex justify-between"
-                            >
-                              <span>
-                                {ind.firstName} {ind.lastName}
-                              </span>
-                              <span className="text-gray-500">{ind.caseLocationState || ''}</span>
-                            </button>
-                          </li>
-                        ))}
-                      </ul>
-                    )}
-                  </div>
-                </div>
+                <AdminIndividualPicker
+                  linkedIndividuals={linkedIndividuals}
+                  onChange={setLinkedIndividuals}
+                  label="Link Featured Individual(s) (optional — ideal for single-case investigative podcasts)"
+                  placeholder="Type an individual's name to link..."
+                />
 
                 <div className="flex justify-end gap-3 pt-3 border-t border-gray-700">
                   <button

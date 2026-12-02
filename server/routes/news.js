@@ -1094,6 +1094,10 @@ router.get('/admin/search-individuals', requireAdmin, async (req, res) => {
         caseLocationState: true,
         convictionYear: true,
         exonerationOrReleaseYear: true,
+        nreOnly: true,
+        isPublished: true,
+        summaryNotes: true,
+        crimeCategory: { select: { name: true } },
       },
     });
     res.json(hits);

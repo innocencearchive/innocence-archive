@@ -190,7 +190,17 @@ export const ADMIN_RESOURCES = {
         label: 'Featured Individuals',
         type: 'multiselect',
         lookupKey: 'individuals',
-        optionLabel: (o) => [o.firstName, o.lastName].filter(Boolean).join(' '),
+        optionLabel: (o) => {
+          const name = [o.firstName, o.lastName].filter(Boolean).join(' ') || `Individual #${o.id}`;
+          const meta = [];
+          if (o.caseLocationState) meta.push(o.caseLocationState);
+          if (o.convictionYear || o.exonerationOrReleaseYear) {
+            meta.push(`${o.convictionYear || '?'}→${o.exonerationOrReleaseYear || '?'}`);
+          }
+          if (o.crimeCategory?.name) meta.push(o.crimeCategory.name);
+          if (o.nreOnly || o.isPublished === false) meta.push('NRE-only');
+          return `#${o.id} ${name}${meta.length ? ` — ${meta.join(' · ')}` : ''}`;
+        },
       },
       { name: 'contributingFactorIds', label: 'Contributing Factors Mentioned', type: 'multiselect', lookupKey: 'contributingfactors', optionLabel: (o) => o.name },
       { name: 'organizationIds', label: 'Organizations Mentioned', type: 'multiselect', lookupKey: 'organizations', optionLabel: (o) => o.name },

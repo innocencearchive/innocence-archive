@@ -754,6 +754,18 @@ router.put('/mediaitems/:id', async (req, res) => {
       data: buildMediaItemData(req.body, false, req.user?.userId),
       include: { work: true },
     });
+
+    // Auto-promote any NRE-only individuals now linked to this MediaItem
+    if (Array.isArray(req.body.individualIds) && req.body.individualIds.length > 0) {
+      const indIds = [...new Set(req.body.individualIds.map((n) => parseInt(n, 10)).filter((n) => !Number.isNaN(n)))];
+      if (indIds.length > 0) {
+        await prisma.individual.updateMany({
+          where: { id: { in: indIds }, nreOnly: true },
+          data: { nreOnly: false, isPublished: true },
+        });
+      }
+    }
+
     res.json(updated);
   } catch (error) {
     handlePrismaError(res, error, 'MediaItem');
