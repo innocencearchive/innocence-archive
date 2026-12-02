@@ -23,9 +23,11 @@ import {
   Rss,
   AlertTriangle,
   Database,
+  Eye,
 } from 'lucide-react';
 import apiClient from '../apiClient';
 import { BRONZE_COLOR, BRONZE_BORDER } from '../components/themeconstants';
+import AdminRecordInspectorModal from '../components/AdminRecordInspectorModal';
 
 const EMPTY_PODCAST = {
   title: '',
@@ -69,11 +71,15 @@ function AdminPodcastsPage() {
   const [archiveResults, setArchiveResults] = useState([]);
   const [searchingArchive, setSearchingArchive] = useState(false);
 
-  // --- Tab 2: Pipeline Monitor State ---
-  const [data, setData] = useState({ configuredFeeds: [], series: [], recentEpisodes: [] });
+  // --- Tab 2: Episode Pipeline & Verification State ---
+  const [data, setData] = useState({ configuredFeeds: [], series: [], recentEpisodes: [], totalUnverifiedEpisodes: 0 });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [verifyingId, setVerifyingId] = useState(null);
+  const [episodeFilter, setEpisodeFilter] = useState('unverified'); // 'unverified' | 'all' | 'verified'
+  const [episodeSearch, setEpisodeSearch] = useState('');
+  const [inspectorIndex, setInspectorIndex] = useState(null);
+  const [inspectorMode, setInspectorMode] = useState('preview');
 
   const loadData = async () => {
     setLoading(true);
@@ -333,6 +339,36 @@ function AdminPodcastsPage() {
     setSearchParams(tab === 'monitor' ? { tab: 'monitor' } : { tab: 'add' }, { replace: true });
   };
 
+  const filteredEpisodes = (data.recentEpisodes || []).filter((ep) => {
+    if (episodeFilter === 'unverified' && ep.verificationStatus === 'VERIFIED') return false;
+    if (episodeFilter === 'verified' && ep.verificationStatus !== 'VERIFIED') return false;
+    const q = episodeSearch.trim().toLowerCase();
+    if (!q) return true;
+    const indNames = (ep.individualsFeatured || [])
+      .map((i) => `${i.firstName || ''} ${i.lastName || ''}`.toLowerCase())
+      .join(' ');
+    return (
+      (ep.itemTitle || '').toLowerCase().includes(q) ||
+      (ep.work?.title || '').toLowerCase().includes(q) ||
+      indNames.includes(q)
+    );
+  });
+
+  const inspectedEpisode =
+    inspectorIndex !== null && filteredEpisodes[inspectorIndex]
+      ? {
+          id: filteredEpisodes[inspectorIndex].id,
+          resource: 'mediaitems',
+          label: filteredEpisodes[inspectorIndex].itemTitle || `Episode #${filteredEpisodes[inspectorIndex].id}`,
+          verificationStatus: filteredEpisodes[inspectorIndex].verificationStatus,
+        }
+      : null;
+
+  const unverifiedCount =
+    typeof data.totalUnverifiedEpisodes === 'number'
+      ? data.totalUnverifiedEpisodes
+      : (data.recentEpisodes || []).filter((ep) => ep.verificationStatus !== 'VERIFIED').length;
+
   return (
     <div className="min-h-screen bg-gray-900 p-4 md:p-8 text-gray-200">
       <div className="max-w-7xl mx-auto space-y-6">
@@ -340,19 +376,13 @@ function AdminPodcastsPage() {
         <div className="flex flex-wrap items-center justify-between gap-4 border-b border-gray-700 pb-4">
           <div>
             <h1 className={`text-2xl md:text-3xl font-semibold ${BRONZE_COLOR} flex items-center`}>
-              <Radio size={28} className="mr-3" /> Podcasts Ingest, Discovery &amp; Pipeline
+              <Radio size={28} className="mr-3" /> Podcasts: Series &amp; Episode Pipeline
             </h1>
             <p className="text-sm text-gray-400 mt-1">
-              Search or discover wrongful-conviction podcasts via Apple Podcasts, inspect RSS feeds, and monitor automated episode capture.
+              Manage podcast series (MediaWorks) in Tab 1, and preview, edit, and verify auto-ingested episodes (MediaItems) in Tab 2.
             </p>
           </div>
           <div className="flex items-center gap-2">
-            <Link
-              to="/admin/manage/mediaitems?unverified=true"
-              className="px-3 py-2 bg-amber-600 hover:bg-amber-700 text-white rounded-md text-xs font-medium"
-            >
-              Unverified Media Items →
-            </Link>
             <button
               type="button"
               onClick={loadData}
@@ -374,7 +404,7 @@ function AdminPodcastsPage() {
                 : 'bg-gray-800 text-gray-300 hover:bg-gray-700 border border-gray-700'
             }`}
           >
-            <Compass size={16} /> Discover &amp; Add Podcasts
+            <Compass size={16} /> Podcast Series ({data.series.length})
           </button>
           <button
             type="button"
@@ -385,7 +415,12 @@ function AdminPodcastsPage() {
                 : 'bg-gray-800 text-gray-300 hover:bg-gray-700 border border-gray-700'
             }`}
           >
-            <Radio size={16} /> Pipeline Monitor &amp; Episodes ({data.series.length} series)
+            <Radio size={16} /> Episode Pipeline &amp; Verification
+            {unverifiedCount > 0 && (
+              <span className="px-2 py-0.5 text-[11px] rounded-full bg-amber-950/90 text-amber-200 border border-amber-500/40">
+                {unverifiedCount} pending
+              </span>
+            )}
           </button>
         </div>
 
@@ -798,7 +833,62 @@ function AdminPodcastsPage() {
           </section>
         )}
 
-        {/* ===================== TAB 2: PIPELINE MONITOR & EPISODES ===================== */}
+        {/* Podcast Series in Database — directly under Discover & Add Podcasts in Tab 1 */}
+        {activeTab === 'discover' && ingestMode === 'search' && (
+          <section className="bg-gray-800 border border-gray-700 rounded-lg p-5 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-base font-semibold text-amber-400">
+                Podcast Series in Database ({data.series.length})
+              </h2>
+              <span className="text-xs text-gray-400">
+                Click Edit Series to update details or link individuals
+              </span>
+            </div>
+            {loading ? (
+              <p className="text-xs text-gray-400">Loading series...</p>
+            ) : data.series.length === 0 ? (
+              <p className="text-xs text-gray-400">No podcast series ingested yet.</p>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                {data.series.map((s) => (
+                  <div key={s.id} className="p-3 bg-gray-900 border border-gray-700 rounded text-xs space-y-1 flex flex-col justify-between">
+                    <div className="space-y-1">
+                      <div className="font-semibold text-gray-100">{s.title}</div>
+                      <div className="text-gray-400">{s.publisherOrNetwork || s.creatorName || '—'}</div>
+                      <div className="text-gray-300">
+                        <strong>{s.totalEpisodes}</strong> episode(s)
+                        {s.unverifiedEpisodes > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEpisodeFilter('unverified');
+                              setEpisodeSearch(s.title);
+                              switchTab('monitor');
+                            }}
+                            className="ml-2 text-amber-400 hover:underline"
+                          >
+                            ({s.unverifiedEpisodes} unverified →)
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                    <div className="pt-2">
+                      <button
+                        type="button"
+                        onClick={() => loadExistingPodcast(s.id)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-gray-800 hover:bg-gray-700 border border-gray-700 text-amber-300 text-[11px] font-medium"
+                      >
+                        <Edit3 size={11} /> Edit Series
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+        )}
+
+        {/* ===================== TAB 2: EPISODE PIPELINE & VERIFICATION ===================== */}
         {activeTab === 'monitor' && (
           <>
             {/* Configured RSS Feeds */}
@@ -827,49 +917,68 @@ function AdminPodcastsPage() {
               </section>
             )}
 
-            {/* Podcast Series in DB */}
-            <section className="bg-gray-800 border border-gray-700 rounded-lg p-5 space-y-3">
-              <h2 className="text-base font-semibold text-amber-400">Podcast Series in Database</h2>
-              {data.series.length === 0 ? (
-                <p className="text-xs text-gray-400">No podcast series ingested yet.</p>
-              ) : (
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-                  {data.series.map((s) => (
-                    <div key={s.id} className="p-3 bg-gray-900 border border-gray-700 rounded text-xs space-y-1 flex flex-col justify-between">
-                      <div className="space-y-1">
-                        <div className="font-semibold text-gray-100">{s.title}</div>
-                        <div className="text-gray-400">{s.publisherOrNetwork || s.creatorName || '—'}</div>
-                        <div className="text-gray-300">
-                          <strong>{s.totalEpisodes}</strong> episode(s)
-                          {s.unverifiedEpisodes > 0 && (
-                            <span className="ml-2 text-amber-400">({s.unverifiedEpisodes} unverified)</span>
-                          )}
-                        </div>
-                      </div>
-                      <div className="pt-2">
-                        <button
-                          type="button"
-                          onClick={() => loadExistingPodcast(s.id)}
-                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-gray-800 hover:bg-gray-700 border border-gray-700 text-amber-300 text-[11px] font-medium"
-                        >
-                          <Edit3 size={11} /> Edit Series
-                        </button>
-                      </div>
-                    </div>
-                  ))}
+            {/* Episodes Needing Verification & Recent Auto-Ingested Episodes */}
+            <section className="bg-gray-800 border border-gray-700 rounded-lg p-5 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <h2 className="text-base font-semibold text-amber-400">
+                  Auto-Ingested Episodes ({filteredEpisodes.length})
+                </h2>
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="inline-flex rounded-md bg-gray-900 border border-gray-700 p-0.5 text-xs">
+                    {[
+                      { id: 'unverified', label: `Needs Verification (${unverifiedCount})` },
+                      { id: 'all', label: `All Recent (${data.recentEpisodes.length})` },
+                      { id: 'verified', label: 'Verified' },
+                    ].map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => {
+                          setEpisodeFilter(opt.id);
+                          setInspectorIndex(null);
+                        }}
+                        className={`px-2.5 py-1 rounded font-medium transition-colors ${
+                          episodeFilter === opt.id
+                            ? 'bg-amber-600 text-white'
+                            : 'text-gray-400 hover:text-gray-200'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="relative">
+                    <input
+                      type="text"
+                      value={episodeSearch}
+                      onChange={(e) => {
+                        setEpisodeSearch(e.target.value);
+                        setInspectorIndex(null);
+                      }}
+                      placeholder="Filter episodes or individuals..."
+                      className="pl-2.5 pr-7 py-1.5 bg-gray-900 border border-gray-700 rounded text-xs text-white w-56 focus:outline-none focus:ring-1 focus:ring-amber-500"
+                    />
+                    {episodeSearch && (
+                      <button
+                        type="button"
+                        onClick={() => setEpisodeSearch('')}
+                        className="absolute right-2 top-1.5 text-gray-400 hover:text-white"
+                      >
+                        <X size={13} />
+                      </button>
+                    )}
+                  </div>
                 </div>
-              )}
-            </section>
+              </div>
 
-            {/* Recent Episodes */}
-            <section className="bg-gray-800 border border-gray-700 rounded-lg p-5 space-y-3">
-              <h2 className="text-base font-semibold text-amber-400">
-                Recent Podcast Episodes ({data.recentEpisodes.length})
-              </h2>
               {loading ? (
                 <p className="text-xs text-gray-400">Loading episodes...</p>
-              ) : data.recentEpisodes.length === 0 ? (
-                <p className="text-xs text-gray-400">No podcast episodes in the database yet.</p>
+              ) : filteredEpisodes.length === 0 ? (
+                <p className="text-xs text-gray-400 py-4 text-center">
+                  {episodeFilter === 'unverified'
+                    ? 'All caught up! No unverified podcast episodes match your filter.'
+                    : 'No podcast episodes match your filter.'}
+                </p>
               ) : (
                 <div className="overflow-x-auto">
                   <table className="w-full text-left text-xs border-collapse">
@@ -883,10 +992,19 @@ function AdminPodcastsPage() {
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-gray-700/60">
-                      {data.recentEpisodes.map((ep) => (
+                      {filteredEpisodes.map((ep, idx) => (
                         <tr key={ep.id} className="hover:bg-gray-700/30 align-top">
                           <td className="py-2.5 pr-3">
-                            <div className="font-medium text-gray-100">{ep.itemTitle || `Episode #${ep.id}`}</div>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setInspectorMode('preview');
+                                setInspectorIndex(idx);
+                              }}
+                              className="text-left font-medium text-gray-100 hover:text-amber-300 hover:underline"
+                            >
+                              {ep.itemTitle || `Episode #${ep.id}`}
+                            </button>
                             <div className="text-gray-500">
                               {ep.releaseDate ? String(ep.releaseDate).slice(0, 10) : 'No date'}
                               {ep.ingestionSource ? ` · ${ep.ingestionSource}` : ''}
@@ -899,7 +1017,7 @@ function AdminPodcastsPage() {
                                 {ep.individualsFeatured.map((i) => `${i.firstName} ${i.lastName}`).join(', ')}
                               </div>
                             ) : (
-                              <span className="text-gray-500 italic">No individual linked</span>
+                              <span className="text-red-400/80 italic">No individual linked</span>
                             )}
                             {ep.contributingFactorsMentioned?.length > 0 && (
                               <div className="flex flex-wrap gap-1">
@@ -922,7 +1040,7 @@ function AdminPodcastsPage() {
                               {ep.verificationStatus}
                             </span>
                           </td>
-                          <td className="py-2.5 text-right space-x-2 whitespace-nowrap">
+                          <td className="py-2.5 text-right space-x-1.5 whitespace-nowrap">
                             {ep.sourceUrl && (
                               <a
                                 href={ep.sourceUrl}
@@ -933,6 +1051,26 @@ function AdminPodcastsPage() {
                                 Listen <ExternalLink size={11} className="ml-1" />
                               </a>
                             )}
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setInspectorMode('preview');
+                                setInspectorIndex(idx);
+                              }}
+                              className="inline-flex items-center px-2 py-1 bg-gray-700 hover:bg-gray-600 rounded text-amber-300"
+                            >
+                              <Eye size={12} className="mr-1" /> Preview
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setInspectorMode('edit');
+                                setInspectorIndex(idx);
+                              }}
+                              className="inline-flex items-center px-2 py-1 bg-sky-700 hover:bg-sky-600 rounded text-white"
+                            >
+                              <Edit3 size={12} className="mr-1" /> Edit
+                            </button>
                             {ep.verificationStatus !== 'VERIFIED' && (
                               <button
                                 type="button"
@@ -943,12 +1081,6 @@ function AdminPodcastsPage() {
                                 <CheckCircle2 size={12} className="mr-1" /> Verify
                               </button>
                             )}
-                            <Link
-                              to="/admin/manage/mediaitems"
-                              className="inline-flex items-center px-2 py-1 bg-gray-700 hover:bg-gray-600 rounded text-gray-200"
-                            >
-                              <Edit3 size={12} className="mr-1" /> Edit
-                            </Link>
                           </td>
                         </tr>
                       ))}
@@ -960,6 +1092,24 @@ function AdminPodcastsPage() {
           </>
         )}
       </div>
+
+      {/* Live Slide-Over Preview & Full Editor Modal for Podcast Episodes */}
+      {inspectedEpisode && (
+        <AdminRecordInspectorModal
+          item={inspectedEpisode}
+          initialMode={inspectorMode}
+          onClose={() => setInspectorIndex(null)}
+          onUpdated={async () => {
+            await loadData();
+          }}
+          hasPrev={inspectorIndex > 0}
+          hasNext={inspectorIndex < filteredEpisodes.length - 1}
+          onPrev={() => setInspectorIndex((i) => (i !== null && i > 0 ? i - 1 : i))}
+          onNext={() =>
+            setInspectorIndex((i) => (i !== null && i < filteredEpisodes.length - 1 ? i + 1 : i))
+          }
+        />
+      )}
     </div>
   );
 }

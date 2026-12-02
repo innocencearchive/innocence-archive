@@ -65,9 +65,10 @@ function getPublicUrl(resource, record) {
   if (resource === 'organizations') return `/organization/${record.id}`;
   if (resource === 'mediaworks') {
     if (record.workType === 'BOOK') return `/book/${record.id}`;
-    if (record.workType === 'PODCAST_SERIES') return `/podcast/${record.id}`;
+    if (record.workType === 'PODCAST_SERIES') return `/media/${record.id}`;
     return `/film/${record.id}`;
   }
+  if (resource === 'mediaitems') return `/item/${record.id}`;
   return null;
 }
 

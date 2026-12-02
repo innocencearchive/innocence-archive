@@ -785,7 +785,7 @@ router.get('/podcasts', async (req, res) => {
       }
     }
 
-    const [series, recentEpisodes] = await Promise.all([
+    const [series, recentEpisodes, totalUnverifiedEpisodes] = await Promise.all([
       prisma.mediaWork.findMany({
         where: { workType: 'PODCAST_SERIES' },
         include: {
@@ -799,18 +799,22 @@ router.get('/podcasts', async (req, res) => {
       }),
       prisma.mediaItem.findMany({
         where: { itemMediaType: 'PODCAST_EPISODE' },
-        take: 40,
-        orderBy: { createdAt: 'desc' },
+        take: 150,
+        orderBy: [{ createdAt: 'desc' }],
         include: {
           work: { select: { id: true, title: true } },
           individualsFeatured: { select: { id: true, firstName: true, lastName: true } },
           contributingFactorsMentioned: { select: { id: true, name: true } },
         },
       }),
+      prisma.mediaItem.count({
+        where: { itemMediaType: 'PODCAST_EPISODE', verificationStatus: { not: 'VERIFIED' } },
+      }),
     ]);
 
     res.json({
       configuredFeeds,
+      totalUnverifiedEpisodes,
       series: series.map((s) => ({
         id: s.id,
         title: s.title,
