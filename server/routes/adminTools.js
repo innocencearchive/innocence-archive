@@ -11,6 +11,7 @@
 const express = require('express');
 const fs = require('fs');
 const path = require('path');
+const axios = require('axios');
 const { PrismaClient } = require('@prisma/client');
 const { authenticateToken, authorizeRole } = require('../middleware/authenticateToken');
 
@@ -955,6 +956,152 @@ router.get('/record/:resource/:id', async (req, res) => {
   } catch (error) {
     console.error(`Error fetching full record ${resource}/${id}:`, error);
     return res.status(500).json({ message: 'Failed to load full record.', error: error.message });
+  }
+});
+
+// --- 7. Draft Individual "The Story" Biography from Linked Media & News ---
+router.post('/individuals/:id/draft-story', async (req, res) => {
+  const id = parseInt(req.params.id, 10);
+  if (Number.isNaN(id) || id <= 0) {
+    return res.status(400).json({ message: 'Invalid individual ID.' });
+  }
+
+  try {
+    const ind = await prisma.individual.findUnique({
+      where: { id },
+      include: {
+        crimeCategory: { select: { name: true } },
+        contributingFactors: { select: { name: true } },
+        organizationsInvolved: { select: { name: true } },
+        mediaItemAppearances: {
+          include: { work: { select: { title: true, workType: true, summaryNotes: true } } },
+          orderBy: { releaseDate: 'desc' },
+          take: 10,
+        },
+        newsArticles: {
+          select: { headline: true, summary: true, sourceName: true, publishedAt: true },
+          orderBy: { publishedAt: 'desc' },
+          take: 10,
+        },
+      },
+    });
+
+    if (!ind) return res.status(404).json({ message: 'Individual not found.' });
+
+    const fullName = [ind.firstName, ind.middleName, ind.lastName, ind.suffix].filter(Boolean).join(' ');
+    const sourceSnippets = [];
+
+    for (const item of ind.mediaItemAppearances || []) {
+      const text = (item.summaryNotes || item.work?.summaryNotes || '').trim();
+      if (!text) continue;
+      const label = item.work?.title
+        ? `${item.work.title}${item.itemTitle && item.itemTitle !== item.work.title ? ` — ${item.itemTitle}` : ''}`
+        : item.itemTitle || 'Linked Media';
+      sourceSnippets.push(`[${item.itemMediaType || item.work?.workType || 'MEDIA'}] ${label}:\n${text}`);
+    }
+
+    for (const art of ind.newsArticles || []) {
+      const text = (art.summary || '').trim();
+      if (!text) continue;
+      sourceSnippets.push(`[NEWS${art.sourceName ? ` · ${art.sourceName}` : ''}] ${art.headline}:\n${text}`);
+    }
+
+    if (sourceSnippets.length === 0) {
+      return res.status(400).json({
+        message: 'No linked podcast, book, film, or news summaries found for this individual yet. Link a media item with a summary first.',
+      });
+    }
+
+    const facts = [
+      `Name: ${fullName}`,
+      ind.caseLocationState ? `Location: ${[ind.caseLocationCounty, ind.caseLocationState].filter(Boolean).join(', ')}` : null,
+      ind.crimeCategory?.name ? `Original Charge/Crime: ${ind.crimeCategory.name}` : null,
+      ind.convictionYear ? `Conviction Year: ${ind.convictionYear}` : null,
+      ind.exonerationOrReleaseYear ? `Exoneration / Release Year: ${ind.exonerationOrReleaseYear}` : null,
+      ind.currentStatus ? `Status: ${ind.currentStatus}` : null,
+      ind.contributingFactors?.length ? `Contributing Factors: ${ind.contributingFactors.map((f) => f.name).join(', ')}` : null,
+      ind.organizationsInvolved?.length ? `Organizations Involved: ${ind.organizationsInvolved.map((o) => o.name).join(', ')}` : null,
+    ].filter(Boolean);
+
+    const apiKey = (process.env.GEMINI_API_KEY || '').trim();
+    if (!apiKey) {
+      // Graceful fallback when GEMINI_API_KEY is not configured on Render
+      const fallbackDraft = sourceSnippets.map((s) => s.replace(/^\[[^\]]+\]\s[^\n]+\n/, '')).join('\n\n');
+      return res.json({
+        draft: fallbackDraft,
+        usedAi: false,
+        sourceCount: sourceSnippets.length,
+        message: 'GEMINI_API_KEY is not set on Render — copied linked media summary as a starting draft. Add GEMINI_API_KEY in Render env vars for automatic biography rewriting.',
+      });
+    }
+
+    const prompt = [
+      `You are an editor for The Innocence Archive, a factual public archive documenting wrongful convictions in the United States.`,
+      `Write a clear, compassionate, strictly factual 2-to-4 paragraph biography ("The Story") for ${fullName} using ONLY the structured facts and linked media/news summaries below.`,
+      `Rules:`,
+      `- Write directly about ${fullName}'s case, wrongful conviction, contributing factors, and fight for justice/exoneration in neutral encyclopedic prose.`,
+      `- Do NOT write it as a podcast recap or media review (never say "In this episode", "the host interviews", "the guest discusses", etc.).`,
+      `- Do NOT invent dates, names, or facts that are not supported by the source text below.`,
+      `- Return plain text paragraphs only (no markdown headings, no bullet lists, no title).`,
+      ``,
+      `Structured Facts:`,
+      facts.join('\n'),
+      ``,
+      `Linked Source Summaries:`,
+      sourceSnippets.join('\n\n---\n\n'),
+    ].join('\n');
+
+    const models = ['gemini-3.8-flash', 'gemini-3.6-flash'];
+    let draftedText = '';
+    let modelUsed = null;
+    let lastErr = null;
+
+    for (const model of models) {
+      try {
+        const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`;
+        const gRes = await axios.post(
+          url,
+          {
+            contents: [{ role: 'user', parts: [{ text: prompt }] }],
+            generationConfig: { temperature: 0.3, maxOutputTokens: 1200 },
+          },
+          { timeout: 45000 }
+        );
+        const text = (gRes.data?.candidates?.[0]?.content?.parts || [])
+          .map((p) => p.text || '')
+          .join('')
+          .trim();
+        if (text) {
+          draftedText = text;
+          modelUsed = model;
+          break;
+        }
+      } catch (err) {
+        lastErr = err;
+        console.warn(`Gemini draft-story failed on ${model}:`, err.response?.status || err.message);
+      }
+    }
+
+    if (!draftedText) {
+      const fallbackDraft = sourceSnippets.map((s) => s.replace(/^\[[^\]]+\]\s[^\n]+\n/, '')).join('\n\n');
+      return res.json({
+        draft: fallbackDraft,
+        usedAi: false,
+        sourceCount: sourceSnippets.length,
+        message: `Gemini was temporarily unavailable (${lastErr?.response?.status || lastErr?.message || 'error'}) — loaded raw linked summary as a starting draft.`,
+      });
+    }
+
+    return res.json({
+      draft: draftedText,
+      usedAi: true,
+      modelUsed,
+      sourceCount: sourceSnippets.length,
+      message: `Drafted with ${modelUsed} from ${sourceSnippets.length} linked source(s). Review and click Save Changes to publish.`,
+    });
+  } catch (error) {
+    console.error(`Error drafting story for individual ${id}:`, error);
+    return res.status(500).json({ message: 'Failed to draft story.', error: error.message });
   }
 });
 

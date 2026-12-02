@@ -194,19 +194,28 @@ router.patch('/verify/:resource/:id', async (req, res) => {
   const id = parseId(req.params.id);
   if (!id) return res.status(400).json({ message: 'Invalid ID.' });
 
+  const hasStatusChange = req.body.verificationStatus !== undefined || req.body.verified !== undefined;
   const verified = req.body.verified !== undefined ? Boolean(req.body.verified) : true;
   const nextStatus = req.body.verificationStatus || (verified ? 'VERIFIED' : 'UNVERIFIED');
   const isVerified = nextStatus === 'VERIFIED';
 
+  const updateData = {};
+  if (hasStatusChange) {
+    updateData.verificationStatus = nextStatus;
+    updateData.verifiedAt = isVerified ? new Date() : null;
+    updateData.verifiedById = isVerified ? (req.user?.userId || null) : null;
+  }
+  if (req.body.verificationNotes !== undefined) {
+    updateData.verificationNotes = req.body.verificationNotes;
+  }
+  if (req.params.resource === 'individuals' && req.body.isPublished !== undefined) {
+    updateData.isPublished = Boolean(req.body.isPublished);
+  }
+
   try {
     const updated = await model.update({
       where: { id },
-      data: {
-        verificationStatus: nextStatus,
-        verifiedAt: isVerified ? new Date() : null,
-        verifiedById: isVerified ? (req.user?.userId || null) : null,
-        ...(req.body.verificationNotes !== undefined ? { verificationNotes: req.body.verificationNotes } : {}),
-      },
+      data: updateData,
     });
     res.json(updated);
   } catch (error) {

@@ -133,6 +133,17 @@ function AdminDashboardPage() {
         },
       ],
     },
+    {
+      stage: 'Step 5 · Edit Any Record',
+      tools: [
+        {
+          name: 'All-Records Editor',
+          description: 'Search, preview, live-edit, unverify, or unpublish any verified or pending record across the archive.',
+          path: '/admin/edit',
+          icon: Edit3,
+        },
+      ],
+    },
   ];
 
   const manageSections = [

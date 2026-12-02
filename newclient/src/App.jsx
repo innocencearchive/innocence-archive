@@ -35,6 +35,7 @@ import AdminAuditPage from './pages/AdminAuditPage';
 import AdminPodcastsPage from './pages/AdminPodcastsPage';
 import NewsHubPage from './pages/NewsHubPage';
 import AdminNewsPage from './pages/AdminNewsPage';
+import AdminBrowseEditPage from './pages/AdminBrowseEditPage';
 
 
 function App() {
@@ -126,6 +127,10 @@ function App() {
                   <Route
                     path="/admin/news"
                     element={<ProtectedRoute><AdminNewsPage /></ProtectedRoute>}
+                  />
+                  <Route
+                    path="/admin/edit"
+                    element={<ProtectedRoute><AdminBrowseEditPage /></ProtectedRoute>}
                   />
                 </Routes>
             </main>

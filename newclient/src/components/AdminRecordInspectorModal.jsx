@@ -23,6 +23,8 @@ import {
   Link as LinkIcon,
   Globe,
   EyeOff,
+  RotateCcw,
+  Sparkles,
 } from 'lucide-react';
 import apiClient from '../apiClient';
 import { ADMIN_RESOURCES } from '../pages/adminResourceConfig';
@@ -118,6 +120,8 @@ function AdminRecordInspectorModal({
   // Quick verification notes (in Preview mode)
   const [quickNotes, setQuickNotes] = useState('');
   const [actionBusy, setActionBusy] = useState(false);
+  const [draftingStory, setDraftingStory] = useState(false);
+  const [draftNotice, setDraftNotice] = useState(null);
 
   // Individual Source Links manager
   const [sourceLinks, setSourceLinks] = useState([]);
@@ -789,12 +793,57 @@ function AdminRecordInspectorModal({
                     );
                   }
 
+                  const isIndividualStory = item.resource === 'individuals' && field.name === 'narrativeSummary';
                   return (
                     <div key={field.name} className={isWide ? 'md:col-span-2' : ''}>
-                      <label className="block text-xs text-gray-400 mb-1">
-                        {field.label}
-                        {field.required && <span className="text-red-400 ml-0.5">*</span>}
-                      </label>
+                      <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
+                        <label className="block text-xs text-gray-400">
+                          {field.label}
+                          {field.required && <span className="text-red-400 ml-0.5">*</span>}
+                        </label>
+                        {isIndividualStory && (
+                          <button
+                            type="button"
+                            disabled={draftingStory}
+                            onClick={async () => {
+                              setDraftingStory(true);
+                              setDraftNotice(null);
+                              setError(null);
+                              try {
+                                const res = await apiClient.post(`/admin/tools/individuals/${item.id}/draft-story`);
+                                if (res.data?.draft) {
+                                  setFormData((prev) => ({
+                                    ...prev,
+                                    narrativeSummary: res.data.draft,
+                                    ...(res.data.usedAi ? { aiGenerated: true } : {}),
+                                  }));
+                                  setDraftNotice(res.data.message || 'Story draft generated — review and save.');
+                                }
+                              } catch (err) {
+                                setError(err.response?.data?.message || 'Failed to draft story from linked media.');
+                              } finally {
+                                setDraftingStory(false);
+                              }
+                            }}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-purple-900/70 hover:bg-purple-800 border border-purple-600/60 disabled:opacity-50 text-purple-200 text-[11px] font-medium"
+                          >
+                            {draftingStory ? (
+                              <>
+                                <Loader2 size={12} className="animate-spin" /> Drafting...
+                              </>
+                            ) : (
+                              <>
+                                <Sparkles size={12} /> Draft Story from Linked Media
+                              </>
+                            )}
+                          </button>
+                        )}
+                      </div>
+                      {isIndividualStory && draftNotice && (
+                        <p className="text-[11px] text-purple-300 bg-purple-950/50 border border-purple-800/60 rounded px-2.5 py-1.5 mb-1.5">
+                          {draftNotice}
+                        </p>
+                      )}
                       {field.type === 'textarea' ? (
                         <textarea
                           rows={field.name === 'narrativeSummary' ? 6 : 3}
@@ -970,6 +1019,52 @@ function AdminRecordInspectorModal({
                   >
                     <AlertOctagon size={14} className="mr-1" /> Dispute
                   </button>
+                  {record?.verificationStatus === 'VERIFIED' && (
+                    <button
+                      type="button"
+                      disabled={actionBusy || loading}
+                      onClick={() => handleQuickStatus('UNVERIFIED', false)}
+                      className="inline-flex items-center px-2.5 py-1.5 rounded bg-gray-700 hover:bg-gray-600 disabled:opacity-40 text-amber-200 text-xs font-medium border border-gray-600"
+                    >
+                      <RotateCcw size={13} className="mr-1" /> Send to Unverified
+                    </button>
+                  )}
+                  {item.resource === 'individuals' && record && (
+                    <button
+                      type="button"
+                      disabled={actionBusy || loading}
+                      onClick={async () => {
+                        setActionBusy(true);
+                        try {
+                          const nextPub = !record.isPublished;
+                          await apiClient.patch(`/admin/verify/individuals/${item.id}`, {
+                            isPublished: nextPub,
+                          });
+                          setRecord((prev) => (prev ? { ...prev, isPublished: nextPub } : prev));
+                          if (onUpdated) await onUpdated({ action: 'publish_toggle', isPublished: nextPub, item });
+                        } catch (err) {
+                          setError(err.response?.data?.message || 'Failed to toggle publish state.');
+                        } finally {
+                          setActionBusy(false);
+                        }
+                      }}
+                      className={`inline-flex items-center px-2.5 py-1.5 rounded text-xs font-medium disabled:opacity-40 border ${
+                        record.isPublished
+                          ? 'bg-gray-800 hover:bg-gray-700 text-amber-300 border-amber-700/60'
+                          : 'bg-emerald-900/70 hover:bg-emerald-800 text-emerald-200 border-emerald-700'
+                      }`}
+                    >
+                      {record.isPublished ? (
+                        <>
+                          <EyeOff size={13} className="mr-1" /> Unpublish
+                        </>
+                      ) : (
+                        <>
+                          <Globe size={13} className="mr-1" /> Publish
+                        </>
+                      )}
+                    </button>
+                  )}
                 </div>
 
                 <button

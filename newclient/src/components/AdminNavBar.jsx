@@ -17,6 +17,7 @@ import {
   Link2,
   LogOut,
   Newspaper,
+  Edit3,
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import apiClient from '../apiClient';
@@ -142,6 +143,17 @@ function AdminNavBar() {
           to: '/admin/manage/informationsources',
           icon: Link2,
           active: location.pathname === '/admin/manage/informationsources',
+        },
+      ],
+    },
+    {
+      label: '5. Edit',
+      items: [
+        {
+          label: 'All Records',
+          to: '/admin/edit',
+          icon: Edit3,
+          active: location.pathname.startsWith('/admin/edit') || (location.pathname.startsWith('/admin/manage/') && location.pathname !== '/admin/manage/informationsources'),
         },
       ],
     },
