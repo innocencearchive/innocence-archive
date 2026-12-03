@@ -760,7 +760,7 @@ function AdminRecordInspectorModal({
                             return (
                               <div
                                 key={o.id}
-                                title={o.summaryNotes || label}
+                                title={o.narrativeSummary || o.summaryNotes || label}
                                 className={`flex items-center justify-between gap-1.5 px-2 py-1 rounded text-xs ${
                                   checked ? 'bg-amber-950/60 text-amber-200' : 'text-gray-300 hover:bg-gray-800'
                                 }`}

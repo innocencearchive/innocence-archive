@@ -170,9 +170,9 @@ function AdminIndividualPicker({
                       </span>
                     )}
                   </div>
-                  {hit.summaryNotes && (
+                  {(hit.narrativeSummary || hit.summaryNotes) && (
                     <p className="text-[11px] text-gray-400 line-clamp-1 mt-0.5">
-                      {hit.summaryNotes}
+                      {hit.narrativeSummary || hit.summaryNotes}
                     </p>
                   )}
                 </button>
