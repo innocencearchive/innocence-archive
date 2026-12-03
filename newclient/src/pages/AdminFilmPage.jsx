@@ -2,7 +2,7 @@
 import React, { useState, useEffect } from 'react';
 import { useParams, useLocation, useNavigate }
 from 'react-router-dom';
-import { Search, Film, Save, XCircle, AlertTriangle, Loader2, Edit3, PlusSquare, PlusCircle, ExternalLink, Compass, User, X, Database } from 'lucide-react';
+import { Search, Film, Save, XCircle, AlertTriangle, Loader2, Edit3, PlusSquare, PlusCircle, ExternalLink, Compass, User, X, Database, Youtube } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import apiClient from '../apiClient';
 import { BRONZE_COLOR, BRONZE_BORDER } from '../components/themeconstants';
@@ -20,8 +20,11 @@ function AdminFilmPage() {
   const [mode, setMode] = useState('search_tmdb');
   const [filmId, setFilmId] = useState(null); // Internal DB ID when editing
 
+  const [sourceTab, setSourceTab] = useState('tmdb'); // 'tmdb' | 'youtube'
   const [searchTerm, setSearchTerm] = useState('');
   const [tmdbResults, setTmdbResults] = useState([]);
+  const [ytQuery, setYtQuery] = useState('');
+  const [ytResults, setYtResults] = useState([]);
   const [resultsHeading, setResultsHeading] = useState('TMDB Search Results');
   const [discovering, setDiscovering] = useState(false);
 
@@ -43,8 +46,9 @@ function AdminFilmPage() {
     publisherOrNetwork: '', // Production Companies (comma-separated)
     focusOrTheme: '', // Could store Genres (comma-separated) or Keywords here
     summaryNotes: '', // Overview/Plot
-    imagePath: '', // Relative poster path from TMDB
-    externalId: '', // TMDB ID
+    imagePath: '', // Relative poster path from TMDB or full URL
+    externalId: '', // TMDB ID or yt:<videoId>
+    sourceUrl: '',  // Direct watch URL (e.g., YouTube URL)
     imdb_id: '',     // IMDb ID (from TMDB)
     tagline: '',
     runtime: '',     // in minutes
@@ -77,6 +81,7 @@ function AdminFilmPage() {
         summaryNotes: w.summaryNotes || '',
         imagePath: w.imagePath || '',
         externalId: w.externalId || '',
+        sourceUrl: w.sourceUrl || '',
         imdb_id: '',
         tagline: '',
         runtime: '',
@@ -160,6 +165,82 @@ function AdminFilmPage() {
     } finally {
       setIsLoading(false);
     }
+  };
+
+  const handleYouTubeSearch = async (e) => {
+    e.preventDefault();
+    if (!ytQuery.trim()) {
+      setError('Paste a YouTube URL, video ID, or enter a search topic.');
+      return;
+    }
+    setIsLoading(true);
+    setError(null);
+    setSuccessMessage(null);
+    setYtResults([]);
+    try {
+      const res = await apiClient.post('/admin/external-search/youtube', { query: ytQuery.trim() });
+      const items = res.data?.results || [];
+      setYtResults(items);
+      setResultsHeading(
+        res.data?.mode === 'direct'
+          ? 'YouTube Video Lookup Result'
+          : `YouTube Results for "${ytQuery.trim()}"`
+      );
+      if (items.length === 0) setError('No matching YouTube videos found.');
+    } catch (err) {
+      setError(err.response?.data?.message || 'YouTube search failed.');
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const handleDiscoverYouTube = async () => {
+    setDiscovering(true);
+    setError(null);
+    setSuccessMessage(null);
+    setYtResults([]);
+    try {
+      const res = await apiClient.get('/admin/external-search/discover-youtube?hideExisting=true');
+      const items = res.data?.results || [];
+      setYtResults(items);
+      setResultsHeading('Discover: Wrongful-Conviction YouTube Docs & TED Talks');
+      setSuccessMessage(
+        items.length > 0
+          ? `Found ${items.length} YouTube documentary / talk candidate(s) not yet in your archive.`
+          : 'No new unseen YouTube candidates found right now.'
+      );
+    } catch (err) {
+      setError(err.response?.data?.message || 'Failed to discover YouTube videos.');
+    } finally {
+      setDiscovering(false);
+    }
+  };
+
+  const handleSelectYouTubeVideo = (vid) => {
+    setFilmId(null);
+    setLinkedIndividuals([]);
+    setFilmData({
+      title: vid.title || '',
+      workType: 'DOCUMENTARY',
+      creatorName: vid.channelTitle || '',
+      publicationOrReleaseYear: vid.publishedYear ? String(vid.publishedYear) : '',
+      publisherOrNetwork: 'YouTube',
+      focusOrTheme: 'Documentary, Web Video',
+      summaryNotes: vid.description || '',
+      imagePath: vid.thumbnail || '',
+      externalId: vid.externalId || (vid.videoId ? `yt:${vid.videoId}` : ''),
+      sourceUrl: vid.watchUrl || '',
+      imdb_id: '',
+      tagline: '',
+      runtime: vid.durationMinutes ? String(vid.durationMinutes) : '',
+      streaming_providers: vid.watchUrl
+        ? [{ name: 'YouTube', type: 'FREE', web_url: vid.watchUrl }]
+        : [],
+    });
+    setFullPosterUrl(vid.thumbnail || '');
+    setMode('review_new_film');
+    setError(null);
+    setSuccessMessage(`Loaded YouTube video "${vid.title}". Review, link individuals, and save.`);
   };
 
   const handleDiscoverFilms = async () => {
@@ -275,8 +356,11 @@ function AdminFilmPage() {
       summaryNotes: filmData.summaryNotes,
       imagePath: filmData.imagePath,
       externalId: filmData.externalId,
-      sourcingCredit: 'Information sourced from TMDB, but not endorsed or certified by TMDB.',
-      ingestionSource: 'admin_film_tmdb',
+      sourceUrl: filmData.sourceUrl || null,
+      sourcingCredit: filmData.externalId?.startsWith('yt:')
+        ? 'Video metadata sourced from YouTube.'
+        : 'Information sourced from TMDB, but not endorsed or certified by TMDB.',
+      ingestionSource: filmData.externalId?.startsWith('yt:') ? 'admin_film_youtube' : 'admin_film_tmdb',
       aiGenerated: false,
       verificationStatus: 'UNVERIFIED',
       streamingProviders: filmData.streaming_providers || [],
@@ -354,6 +438,33 @@ function AdminFilmPage() {
 
   const renderTmdbSearch = () => (
     <div className="mb-6 space-y-5">
+      {/* Source Switcher: TMDB vs YouTube */}
+      <div className="flex flex-wrap gap-2">
+        <button
+          type="button"
+          onClick={() => { setSourceTab('tmdb'); setError(null); setSuccessMessage(null); }}
+          className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold transition-colors ${
+            sourceTab === 'tmdb'
+              ? 'bg-amber-600 text-white'
+              : 'bg-gray-700 text-gray-300 hover:bg-gray-600 border border-gray-600'
+          }`}
+        >
+          <Film size={15} /> TMDB (Movies, Docs &amp; Series)
+        </button>
+        <button
+          type="button"
+          onClick={() => { setSourceTab('youtube'); setError(null); setSuccessMessage(null); }}
+          className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold transition-colors ${
+            sourceTab === 'youtube'
+              ? 'bg-red-700 text-white'
+              : 'bg-gray-700 text-gray-300 hover:bg-gray-600 border border-gray-600'
+          }`}
+        >
+          <Youtube size={15} /> YouTube (Docs, TED Talks &amp; Web Video)
+        </button>
+      </div>
+
+      {sourceTab === 'tmdb' ? (
       <form onSubmit={handleTmdbSearch} className="space-y-2">
         <label htmlFor="tmdbSearch" className="block text-sm font-medium text-gray-300">
           Search Non-Fiction Documentary, Docuseries, or True-Story Film on TMDB
@@ -398,6 +509,7 @@ function AdminFilmPage() {
                 summaryNotes: '',
                 imagePath: '',
                 externalId: '',
+                sourceUrl: '',
                 imdb_id: '',
                 tagline: '',
                 runtime: '',
@@ -419,6 +531,43 @@ function AdminFilmPage() {
           Filtered to non-fiction. <strong>Discover New Docs</strong> scans TMDB documentary &amp; docuseries releases matching wrongful-conviction keywords and hides titles already in your archive.
         </p>
       </form>
+      ) : (
+      <form onSubmit={handleYouTubeSearch} className="space-y-2">
+        <label htmlFor="ytSearch" className="block text-sm font-medium text-gray-300">
+          Paste a YouTube URL / Video ID or Search YouTube Documentaries &amp; Talks
+        </label>
+        <div className="flex flex-wrap gap-2">
+          <input
+            type="text"
+            id="ytSearch"
+            value={ytQuery}
+            onChange={(e) => setYtQuery(e.target.value)}
+            placeholder="Paste https://www.youtube.com/watch?v=... or search e.g. 'TED talk wrongful conviction'"
+            className="flex-grow min-w-[220px] p-2.5 bg-gray-700 border border-gray-600 rounded-md text-white text-sm focus:outline-none focus:ring-2 focus:ring-red-500"
+          />
+          <button
+            type="submit"
+            disabled={isLoading || discovering}
+            className="py-2.5 px-4 bg-red-700 hover:bg-red-600 text-white font-semibold rounded-md flex items-center justify-center disabled:opacity-50 text-sm"
+          >
+            {isLoading ? <Loader2 className="animate-spin h-4 w-4 mr-1.5" /> : <Youtube size={17} className="mr-1.5" />}
+            Lookup / Search YouTube
+          </button>
+          <button
+            type="button"
+            disabled={isLoading || discovering}
+            onClick={handleDiscoverYouTube}
+            className="py-2.5 px-4 bg-emerald-700 hover:bg-emerald-600 text-white font-semibold rounded-md flex items-center justify-center disabled:opacity-50 text-sm"
+          >
+            {discovering ? <Loader2 className="animate-spin h-4 w-4 mr-1.5" /> : <Compass size={17} className="mr-1.5" />}
+            Discover YouTube Docs
+          </button>
+        </div>
+        <p className="text-xs text-gray-400">
+          Paste any YouTube URL to pull its exact metadata &amp; embeddable player, or search YouTube for TED talks, NYT Op-Docs, and independent documentaries.
+        </p>
+      </form>
+      )}
 
       {/* Edit Existing Film/Documentary in Archive */}
       <div className="p-4 bg-gray-900/60 border border-gray-700 rounded-lg space-y-2">
@@ -716,9 +865,104 @@ function AdminFilmPage() {
         {mode === 'search_tmdb' && (
           <>
             {renderTmdbSearch()}
-            {isLoading && <div className="text-center py-4"><Loader2 className="animate-spin h-8 w-8 text-amber-500 mx-auto" /></div>}
-            {!isLoading && tmdbResults.length > 0 && renderTmdbResults()}
-            {!isLoading && tmdbResults.length === 0 && searchTerm && !error && successMessage && ( <p className="text-gray-400 mt-4 text-center">{successMessage}</p> )}
+            {(isLoading || discovering) && <div className="text-center py-4"><Loader2 className="animate-spin h-8 w-8 text-amber-500 mx-auto" /></div>}
+            {!isLoading && !discovering && sourceTab === 'tmdb' && tmdbResults.length > 0 && renderTmdbResults()}
+            {!isLoading && !discovering && sourceTab === 'youtube' && ytResults.length > 0 && (
+              <div className="mt-6">
+                <h3 className="text-lg font-semibold text-gray-300 mb-2">{resultsHeading}:</h3>
+                <ul className="space-y-3 max-h-[520px] overflow-y-auto pr-2">
+                  {ytResults.map((vid) => (
+                    <li key={vid.videoId} className="p-3 bg-gray-700 rounded-md hover:bg-gray-600/70 transition-colors">
+                      <div className="flex items-start space-x-3">
+                        {vid.thumbnail ? (
+                          <img src={vid.thumbnail} alt="" className="w-24 h-16 object-cover rounded flex-shrink-0 bg-gray-600" />
+                        ) : (
+                          <div className="w-24 h-16 rounded flex-shrink-0 bg-gray-600 flex items-center justify-center text-gray-400">
+                            <Youtube size={22} />
+                          </div>
+                        )}
+                        <div className="flex-grow min-w-0">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <a
+                              href={vid.watchUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="font-semibold text-amber-400 hover:text-amber-300 hover:underline inline-flex items-center gap-1 text-sm"
+                            >
+                              {vid.title}
+                              <ExternalLink size={12} className="shrink-0 opacity-75" />
+                            </a>
+                            {vid.durationMinutes && (
+                              <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-red-900/70 text-red-200">
+                                {vid.durationMinutes} min
+                              </span>
+                            )}
+                            {vid.alreadyInDb && (
+                              <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-emerald-900/70 text-emerald-200 border border-emerald-700">
+                                Already in Archive (#{vid.existingWorkId})
+                              </span>
+                            )}
+                          </div>
+                          <p className="text-xs text-gray-300 mt-0.5">
+                            {vid.channelTitle}
+                            {vid.publishedYear ? ` · ${vid.publishedYear}` : ''}
+                          </p>
+                          {vid.description && (
+                            <p className="text-xs text-gray-400 mt-1 line-clamp-2">{vid.description}</p>
+                          )}
+                          <div className="pt-1.5 text-[11px]">
+                            <a
+                              href={vid.watchUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1 text-sky-400 hover:text-sky-300 hover:underline"
+                            >
+                              <ExternalLink size={11} /> Watch on YouTube
+                            </a>
+                          </div>
+                        </div>
+                        <div className="flex flex-col gap-1.5 self-center flex-shrink-0">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              vid.alreadyInDb && vid.existingWorkId
+                                ? loadExistingFilm(vid.existingWorkId)
+                                : handleSelectYouTubeVideo(vid)
+                            }
+                            className={`py-1.5 px-3 text-white text-xs font-medium rounded-md ${
+                              vid.alreadyInDb ? 'bg-amber-600 hover:bg-amber-700' : 'bg-sky-600 hover:bg-sky-700'
+                            }`}
+                          >
+                            {vid.alreadyInDb ? 'Edit Existing' : 'Select & Ingest'}
+                          </button>
+                          {!vid.alreadyInDb && (
+                            <button
+                              type="button"
+                              title="Permanently hide from future Discover runs"
+                              onClick={async () => {
+                                try {
+                                  await apiClient.post('/admin/external-search/dismiss', {
+                                    mediaType: 'FILM',
+                                    externalId: vid.externalId || vid.videoId,
+                                    title: vid.title,
+                                  });
+                                  setYtResults((prev) => prev.filter((x) => x.videoId !== vid.videoId));
+                                } catch (err) {
+                                  setError(err.response?.data?.message || 'Failed to dismiss video.');
+                                }
+                              }}
+                              className="py-1 px-2.5 bg-gray-800 hover:bg-gray-900 border border-gray-600 text-gray-300 hover:text-red-300 text-[11px] rounded-md"
+                            >
+                              Not Relevant
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
           </>
         )}
 

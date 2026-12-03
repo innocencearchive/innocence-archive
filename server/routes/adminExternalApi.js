@@ -12,9 +12,11 @@ const prisma = new PrismaClient();
 const TMDB_API_KEY = process.env.TMDB_API_KEY;
 const WATCHMODE_API_KEY = process.env.WATCHMODE_API_KEY;
 const GOOGLE_BOOKS_API_KEY = process.env.GOOGLE_BOOKS_API_KEY;
+const YOUTUBE_API_KEY = process.env.YOUTUBE_API_KEY;
 const TMDB_BASE_URL = 'https://api.themoviedb.org/3';
 const WATCHMODE_BASE_URL = 'https://api.watchmode.com/v1';
 const GOOGLE_BOOKS_BASE_URL = 'https://www.googleapis.com/books/v1/volumes';
+const YOUTUBE_BASE_URL = 'https://www.googleapis.com/youtube/v3';
 
 const requireAdmin = [authenticateToken, authorizeRole(['ADMIN', 'EDITOR'])];
 
@@ -856,6 +858,190 @@ router.post('/podcast-feed-preview', ...requireAdmin, async (req, res) => {
   } catch (error) {
     console.warn('Could not preview podcast RSS feed:', error.message);
     res.json({ description: '', websiteUrl: '', recentEpisodes: [] });
+  }
+});
+
+// ============================================================================
+// YOUTUBE VIDEO MEDIA (YouTube Data API v3 — Documentaries, TED Talks, Op-Docs)
+// ============================================================================
+
+function extractYouTubeVideoId(input) {
+  const s = String(input || '').trim();
+  if (/^[A-Za-z0-9_-]{11}$/.test(s)) return s;
+  const patterns = [
+    /[?&]v=([A-Za-z0-9_-]{11})/,
+    /youtu\.be\/([A-Za-z0-9_-]{11})/,
+    /youtube\.com\/embed\/([A-Za-z0-9_-]{11})/,
+    /youtube\.com\/shorts\/([A-Za-z0-9_-]{11})/,
+    /youtube\.com\/live\/([A-Za-z0-9_-]{11})/,
+  ];
+  for (const re of patterns) {
+    const m = s.match(re);
+    if (m) return m[1];
+  }
+  return null;
+}
+
+function parseIsoDurationMinutes(iso) {
+  if (!iso) return null;
+  const m = String(iso).match(/^PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?$/i);
+  if (!m) return null;
+  const hours = parseInt(m[1] || '0', 10);
+  const mins = parseInt(m[2] || '0', 10);
+  const secs = parseInt(m[3] || '0', 10);
+  return Math.max(1, Math.round(hours * 60 + mins + secs / 60));
+}
+
+function shapeYouTubeVideo(v, existingMaps) {
+  const id = typeof v.id === 'string' ? v.id : v.id?.videoId;
+  const sn = v.snippet || {};
+  const title = (sn.title || 'Untitled Video').trim();
+  const publishedAt = sn.publishedAt || '';
+  const yearMatch = publishedAt.match(/^(\d{4})/);
+  const publishedYear = yearMatch ? parseInt(yearMatch[1], 10) : null;
+  const thumb =
+    sn.thumbnails?.high?.url ||
+    sn.thumbnails?.medium?.url ||
+    sn.thumbnails?.default?.url ||
+    null;
+  const watchUrl = id ? `https://www.youtube.com/watch?v=${id}` : null;
+  const extKey = id ? `yt:${id}` : null;
+  const existingWorkId = findExistingWorkId(existingMaps, [extKey, id, watchUrl], title);
+
+  return {
+    videoId: id,
+    externalId: extKey,
+    title,
+    channelTitle: sn.channelTitle || '',
+    publishedAt,
+    publishedYear,
+    description: sn.description || '',
+    thumbnail: thumb,
+    durationMinutes: parseIsoDurationMinutes(v.contentDetails?.duration),
+    watchUrl,
+    alreadyInDb: Boolean(existingWorkId),
+    existingWorkId,
+  };
+}
+
+// POST /api/admin/external-search/youtube — Lookup by YouTube URL/ID or search YouTube videos
+router.post('/youtube', ...requireAdmin, async (req, res) => {
+  const { query } = req.body || {};
+  if (!query || typeof query !== 'string' || !query.trim()) {
+    return res.status(400).json({ message: 'Enter a YouTube URL, video ID, or search query.' });
+  }
+  if (!YOUTUBE_API_KEY) {
+    return res.status(500).json({ message: 'YOUTUBE_API_KEY is not configured in Render environment variables.' });
+  }
+
+  try {
+    const existingMaps = await getExistingWorkMaps(['FILM', 'DOCUMENTARY', 'DOCUSERIES', 'TV_SERIES', 'OTHER']);
+    const directId = extractYouTubeVideoId(query.trim());
+
+    if (directId) {
+      const vidRes = await axios.get(`${YOUTUBE_BASE_URL}/videos`, {
+        params: { part: 'snippet,contentDetails', id: directId, key: YOUTUBE_API_KEY },
+        timeout: 15000,
+      });
+      const items = (vidRes.data?.items || []).map((v) => shapeYouTubeVideo(v, existingMaps));
+      return res.json({ mode: 'direct', results: items });
+    }
+
+    const searchRes = await axios.get(`${YOUTUBE_BASE_URL}/search`, {
+      params: {
+        part: 'snippet',
+        type: 'video',
+        maxResults: 15,
+        q: query.trim(),
+        relevanceLanguage: 'en',
+        safeSearch: 'moderate',
+        key: YOUTUBE_API_KEY,
+      },
+      timeout: 15000,
+    });
+    const ids = (searchRes.data?.items || []).map((it) => it.id?.videoId).filter(Boolean);
+    if (ids.length === 0) return res.json({ mode: 'search', results: [] });
+
+    const detailsRes = await axios.get(`${YOUTUBE_BASE_URL}/videos`, {
+      params: { part: 'snippet,contentDetails', id: ids.join(','), key: YOUTUBE_API_KEY },
+      timeout: 15000,
+    });
+    const results = (detailsRes.data?.items || []).map((v) => shapeYouTubeVideo(v, existingMaps));
+    return res.json({ mode: 'search', results });
+  } catch (error) {
+    console.error('YouTube search error:', error.response?.data || error.message);
+    return res.status(502).json({
+      message: error.response?.data?.error?.message || 'Failed to query YouTube Data API.',
+    });
+  }
+});
+
+// GET /api/admin/external-search/discover-youtube — Discover wrongful-conviction docs & TED talks on YouTube
+router.get('/discover-youtube', ...requireAdmin, async (req, res) => {
+  if (!YOUTUBE_API_KEY) {
+    return res.status(500).json({ message: 'YOUTUBE_API_KEY is not configured in Render environment variables.' });
+  }
+  const hideExisting = req.query.hideExisting !== 'false';
+  const queries = [
+    '"wrongful conviction" documentary',
+    '"innocence project" documentary',
+    '"wrongfully convicted" TED talk',
+  ];
+
+  try {
+    const [existingMaps, dismissed] = await Promise.all([
+      getExistingWorkMaps(['FILM', 'DOCUMENTARY', 'DOCUSERIES', 'TV_SERIES', 'OTHER']),
+      getDismissedSets('FILM'),
+    ]);
+
+    const searchResponses = await Promise.allSettled(
+      queries.map((q) =>
+        axios.get(`${YOUTUBE_BASE_URL}/search`, {
+          params: {
+            part: 'snippet',
+            type: 'video',
+            videoDuration: 'medium',
+            maxResults: 10,
+            q,
+            relevanceLanguage: 'en',
+            key: YOUTUBE_API_KEY,
+          },
+          timeout: 15000,
+        })
+      )
+    );
+
+    const idSet = new Set();
+    for (const r of searchResponses) {
+      if (r.status !== 'fulfilled') continue;
+      for (const it of r.value.data?.items || []) {
+        if (it.id?.videoId) idSet.add(it.id.videoId);
+      }
+    }
+
+    const allIds = Array.from(idSet).slice(0, 35);
+    if (allIds.length === 0) return res.json({ totalFound: 0, results: [] });
+
+    const detailsRes = await axios.get(`${YOUTUBE_BASE_URL}/videos`, {
+      params: { part: 'snippet,contentDetails', id: allIds.join(','), key: YOUTUBE_API_KEY },
+      timeout: 15000,
+    });
+
+    const results = [];
+    for (const v of detailsRes.data?.items || []) {
+      const shaped = shapeYouTubeVideo(v, existingMaps);
+      if (isDismissedItem(dismissed, [shaped.externalId, shaped.videoId], shaped.title)) continue;
+      if (hideExisting && shaped.alreadyInDb) continue;
+      results.push(shaped);
+    }
+
+    results.sort((a, b) => (b.publishedYear || 0) - (a.publishedYear || 0));
+    res.json({ totalFound: results.length, queriesUsed: queries, results });
+  } catch (error) {
+    console.error('YouTube discovery error:', error.response?.data || error.message);
+    res.status(502).json({
+      message: error.response?.data?.error?.message || 'Failed to discover YouTube videos.',
+    });
   }
 });
 

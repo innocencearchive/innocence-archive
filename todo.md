@@ -69,7 +69,7 @@
   - [ ] **Quarterly**: Run NRE & Wikipedia delta syncs to capture new exonerations and updated case statuses.
 - [ ] **Films, Documentaries & Video Media**:
   - [ ] Review and add leads from `docs/media/new_films.txt` (TCADP list, NYT videos, TED talks) via `/admin/film/add`.
-  - [ ] **YouTube Data API v3 Integration (`YOUTUBE_API_KEY`)**: Add a YouTube video search & ingest tab/mode in `/admin/film/add` to import TED talks, NYT Op-Docs, Innocence Project videos, court clips, and YouTube documentaries with thumbnails, channel metadata, and links.
+  - [x] **YouTube Data API v3 Integration (`YOUTUBE_API_KEY`)**: Added YouTube URL lookup, search, discovery, Not Relevant dismissal, and embedded player support in `/admin/film/add` and `FilmPage.jsx`.
 - [ ] **Organizations**:
   - [ ] Review `docs/organizations/` for gaps across innocence projects, legal advocacy, post-exoneration support, policy reform, and university clinics, and add via `/admin`.
 - [ ] **Expanded Individuals (Non-Formally-Exonerated Cases)**:

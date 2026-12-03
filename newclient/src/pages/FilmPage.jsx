@@ -305,8 +305,40 @@ function FilmPage() {
                             </div>
                         </div>
 
-                        {/* Right Column: Summary, How to Watch, Attribution */}
+                        {/* Right Column: Embedded YouTube Player (if YouTube), Summary, How to Watch, Attribution */}
                         <div className={`lg:col-span-2 border ${BRONZE_BORDER} p-6 rounded-lg shadow-lg flex flex-col`}>
+                            {(() => {
+                                const ytCandidate =
+                                    (workData.externalId && workData.externalId.startsWith('yt:')
+                                        ? workData.externalId.slice(3)
+                                        : null) ||
+                                    (() => {
+                                        const urls = [
+                                            workData.sourceUrl,
+                                            ...(workData.streamingProviders || []).map((p) => p.url),
+                                        ].filter(Boolean);
+                                        for (const u of urls) {
+                                            const m =
+                                                String(u).match(/[?&]v=([A-Za-z0-9_-]{11})/) ||
+                                                String(u).match(/youtu\.be\/([A-Za-z0-9_-]{11})/) ||
+                                                String(u).match(/youtube\.com\/embed\/([A-Za-z0-9_-]{11})/);
+                                            if (m) return m[1];
+                                        }
+                                        return null;
+                                    })();
+                                if (!ytCandidate) return null;
+                                return (
+                                    <div className="mb-6 aspect-video w-full overflow-hidden rounded-lg border border-gray-700 bg-black">
+                                        <iframe
+                                            src={`https://www.youtube-nocookie.com/embed/${ytCandidate}`}
+                                            title={workData.title}
+                                            className="w-full h-full"
+                                            allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                                            allowFullScreen
+                                        />
+                                    </div>
+                                );
+                            })()}
                             <div>
                                 {/* --- CORRECTED SUMMARY DISPLAY LOGIC --- */}
                                 <ItemSummaryDisplay summaryText={workData.summaryNotes || itemData?.summaryNotes} />
