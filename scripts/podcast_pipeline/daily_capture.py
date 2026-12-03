@@ -478,7 +478,6 @@ def process_episode(
         all_quota_exhausted = True
         for candidate_model in ordered_candidates:
             print(f"  Transcribing & extracting with {candidate_model}...")
-            backoff_503 = [20]
             model_had_503 = False
             for attempt in range(2):
                 try:
@@ -501,7 +500,7 @@ def process_episode(
                             exhausted_models.add(candidate_model)
                             break
                         if attempt == 0:
-                            print(f"  {candidate_model} hit rate limit (429). Waiting 65s before one retry...")
+                            print(f"  {candidate_model} hit per-minute rate limit (429). Waiting 65s before one retry...")
                             time.sleep(65)
                             continue
                         print(f"  {candidate_model} still rate-limited (429). Marking exhausted for this run.")
@@ -510,21 +509,16 @@ def process_episode(
                     if is_transient_unavailable_error(gen_err):
                         all_quota_exhausted = False
                         model_had_503 = True
-                        if attempt < len(backoff_503):
-                            wait_s = backoff_503[attempt]
-                            print(f"  {candidate_model} busy (503/timeout). Retrying once in {wait_s}s...")
-                            time.sleep(wait_s)
-                            continue
-                        print(f"  {candidate_model} still unavailable after retry.")
+                        # Do NOT retry the same busy model (retries burn daily RPD on 503s); rotate immediately!
+                        print(f"  {candidate_model} busy (503/timeout). Rotating immediately to preserve daily quota...")
                         break
                     raise
             if response is not None:
                 break
             if model_had_503 and candidate_model not in exhausted_models:
                 model_503_streaks[candidate_model] = model_503_streaks.get(candidate_model, 0) + 1
-                if model_503_streaks[candidate_model] >= 2:
-                    model_cooldowns[candidate_model] = 5
-                    print(f"  Demoting {candidate_model} behind fallback for 5 episodes after {model_503_streaks[candidate_model]} consecutive 503s (will auto-wake if fallback exhausts quota).")
+                model_cooldowns[candidate_model] = 5
+                print(f"  Demoting {candidate_model} behind fallback for 5 episodes after 503 (will auto-wake if fallback exhausts quota).")
 
         if response is None:
             if all_quota_exhausted or all(m in exhausted_models for m in models_to_try):
@@ -611,7 +605,7 @@ def process_episode(
 def main():
     load_dotenv(BASE_DIR / ".env")
     parser = argparse.ArgumentParser(description="Daily podcast capture & Gemini extraction.")
-    parser.add_argument("--limit", type=int, default=40, help="Max new episodes to process per run (default: 40).")
+    parser.add_argument("--limit", type=int, default=60, help="Max new episodes to process per run (default: 60).")
     parser.add_argument("--delay", type=int, default=15, help="Seconds to pause between episodes for Free Tier TPM safety (default: 15).")
     parser.add_argument("--model", type=str, default="", help="Override GEMINI_MODEL for this run (disables fallback when explicitly set).")
     parser.add_argument("--dry-run", action="store_true", help="Save JSON locally to staged/ instead of posting to API.")
@@ -625,9 +619,14 @@ def main():
     if args.model.strip():
         models_to_try = [args.model.strip()]
     else:
-        primary_model = os.environ.get("GEMINI_MODEL", "gemini-3.8-flash").strip()
-        fallback_raw = os.environ.get("GEMINI_FALLBACK_MODEL", "gemini-3.6-flash").strip()
-        models_to_try = [m for m in [primary_model, fallback_raw] if m]
+        primary_model = os.environ.get("GEMINI_MODEL", "gemini-3.6-flash").strip()
+        fallback_raw = os.environ.get(
+            "GEMINI_FALLBACK_MODELS",
+            os.environ.get("GEMINI_FALLBACK_MODEL", "gemini-3.8-flash,gemini-3.5-flash-lite"),
+        )
+        fallback_list = [m.strip() for m in fallback_raw.split(",") if m.strip()]
+        # Always include gemini-3.5-flash-lite as an extra low-contention free-tier bucket
+        models_to_try = [m for m in [primary_model, *fallback_list, "gemini-3.5-flash-lite"] if m]
         # Preserve order, deduplicate
         models_to_try = list(dict.fromkeys(models_to_try))
     exhausted_models: set = set()

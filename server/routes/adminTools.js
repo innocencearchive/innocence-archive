@@ -1051,7 +1051,7 @@ router.post('/individuals/:id/draft-story', async (req, res) => {
       sourceSnippets.join('\n\n---\n\n'),
     ].join('\n');
 
-    const models = ['gemini-3.8-flash', 'gemini-3.6-flash'];
+    const models = ['gemini-3.8-flash', 'gemini-3.6-flash', 'gemini-3.5-flash-lite'];
     let draftedText = '';
     let modelUsed = null;
     let lastErr = null;
