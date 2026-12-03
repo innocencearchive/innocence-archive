@@ -698,6 +698,18 @@ function AdminNewsPage() {
                                 <CheckCircle2 className="w-3 h-3 mr-1" /> Publish
                               </button>
                             )}
+                            {art.status !== 'ARCHIVED' && (
+                              <button
+                                type="button"
+                                title="Archive as Not Relevant (hides from site and prevents RSS from re-importing it)"
+                                onClick={() =>
+                                  quickUpdate(art, { status: 'ARCHIVED', showOnHomepage: false, isPinned: false })
+                                }
+                                className="inline-flex items-center px-2 py-1 rounded bg-gray-800 hover:bg-gray-700 border border-gray-600 text-gray-300"
+                              >
+                                <X className="w-3 h-3 mr-0.5" /> Not Relevant
+                              </button>
+                            )}
                             <button
                               type="button"
                               onClick={() => startEditArticle(art)}

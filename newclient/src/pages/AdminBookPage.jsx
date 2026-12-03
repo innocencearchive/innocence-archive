@@ -489,22 +489,45 @@ function AdminBookPage() {
                           </a>
                         </div>
                       </div>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          if (b.alreadyInDb && b.existingWorkId) {
-                            loadExistingBook(b.existingWorkId);
-                          } else {
-                            setEditingWorkId(null);
-                            handleSelectBook(b);
-                          }
-                        }}
-                        className={`py-1.5 px-3 text-white text-xs font-medium rounded-md self-center shrink-0 ${
-                          b.alreadyInDb ? 'bg-amber-600 hover:bg-amber-700' : 'bg-sky-600 hover:bg-sky-700'
-                        }`}
-                      >
-                        {b.alreadyInDb ? 'Edit Existing' : 'Select & Ingest'}
-                      </button>
+                      <div className="flex flex-col gap-1.5 self-center shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (b.alreadyInDb && b.existingWorkId) {
+                              loadExistingBook(b.existingWorkId);
+                            } else {
+                              setEditingWorkId(null);
+                              handleSelectBook(b);
+                            }
+                          }}
+                          className={`py-1.5 px-3 text-white text-xs font-medium rounded-md ${
+                            b.alreadyInDb ? 'bg-amber-600 hover:bg-amber-700' : 'bg-sky-600 hover:bg-sky-700'
+                          }`}
+                        >
+                          {b.alreadyInDb ? 'Edit Existing' : 'Select & Ingest'}
+                        </button>
+                        {!b.alreadyInDb && (
+                          <button
+                            type="button"
+                            title="Permanently hide from future Discover runs"
+                            onClick={async () => {
+                              try {
+                                await apiClient.post('/admin/external-search/dismiss', {
+                                  mediaType: 'BOOK',
+                                  externalId: b.googleBooksId || b.isbn13 || b.title,
+                                  title: b.title,
+                                });
+                                setResults((prev) => prev.filter((x) => x.googleBooksId !== b.googleBooksId));
+                              } catch (err) {
+                                setError(err.response?.data?.message || 'Failed to dismiss book.');
+                              }
+                            }}
+                            className="py-1 px-2.5 bg-gray-800 hover:bg-gray-900 border border-gray-600 text-gray-300 hover:text-red-300 text-[11px] rounded-md"
+                          >
+                            Not Relevant
+                          </button>
+                        )}
+                      </div>
                     </li>
                   ))}
                 </ul>

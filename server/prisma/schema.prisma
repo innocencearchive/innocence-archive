@@ -672,3 +672,16 @@ model NewsArticle {
   @@index([publishedAt])
   @@map("news_articles")
 }
+
+// --- DismissedDiscovery Model (Tracks irrelevant TMDB / Google Books / Apple Podcasts candidates) ---
+model DismissedDiscovery {
+  id         Int      @id @default(autoincrement())
+  mediaType  String   // 'FILM' | 'BOOK' | 'PODCAST'
+  externalId String
+  title      String?
+  createdAt  DateTime @default(now())
+
+  @@unique([mediaType, externalId])
+  @@index([mediaType])
+  @@map("dismissed_discoveries")
+}

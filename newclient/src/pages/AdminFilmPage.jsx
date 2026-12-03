@@ -528,19 +528,44 @@ function AdminFilmPage() {
                     </a>
                   </div>
                 </div>
-                <button
-                  type="button"
-                  onClick={() =>
-                    film.alreadyInDb && film.existingWorkId
-                      ? loadExistingFilm(film.existingWorkId)
-                      : handleSelectTmdbFilmAndFetchDetails(film)
-                  }
-                  className={`py-1.5 px-3 text-white text-xs font-medium rounded-md self-center flex-shrink-0 ${
-                    film.alreadyInDb ? 'bg-amber-600 hover:bg-amber-700' : 'bg-sky-600 hover:bg-sky-700'
-                  }`}
-                >
-                  {film.alreadyInDb ? 'Edit Existing' : 'Select & Ingest'}
-                </button>
+                <div className="flex flex-col gap-1.5 self-center flex-shrink-0">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      film.alreadyInDb && film.existingWorkId
+                        ? loadExistingFilm(film.existingWorkId)
+                        : handleSelectTmdbFilmAndFetchDetails(film)
+                    }
+                    className={`py-1.5 px-3 text-white text-xs font-medium rounded-md ${
+                      film.alreadyInDb ? 'bg-amber-600 hover:bg-amber-700' : 'bg-sky-600 hover:bg-sky-700'
+                    }`}
+                  >
+                    {film.alreadyInDb ? 'Edit Existing' : 'Select & Ingest'}
+                  </button>
+                  {!film.alreadyInDb && (
+                    <button
+                      type="button"
+                      title="Permanently hide from future Discover runs"
+                      onClick={async () => {
+                        try {
+                          await apiClient.post('/admin/external-search/dismiss', {
+                            mediaType: 'FILM',
+                            externalId: `${film.media_type || 'movie'}:${film.id}`,
+                            title: film.title,
+                          });
+                          setTmdbResults((prev) =>
+                            prev.filter((f) => !(f.id === film.id && f.media_type === film.media_type))
+                          );
+                        } catch (err) {
+                          setError(err.response?.data?.message || 'Failed to dismiss item.');
+                        }
+                      }}
+                      className="py-1 px-2.5 bg-gray-800 hover:bg-gray-900 border border-gray-600 text-gray-300 hover:text-red-300 text-[11px] rounded-md"
+                    >
+                      Not Relevant
+                    </button>
+                  )}
+                </div>
               </div>
             </li>
           );

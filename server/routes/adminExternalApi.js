@@ -53,6 +53,113 @@ function findExistingWorkId(maps, externalIds = [], title = '') {
   return null;
 }
 
+// --- Dismissed Discovery Persistence (Not Relevant filter across Films, Books, Podcasts) ---
+let dismissedTableReady = false;
+async function ensureDismissedTable() {
+  if (dismissedTableReady) return;
+  await prisma.$executeRawUnsafe(`
+    CREATE TABLE IF NOT EXISTS "dismissed_discoveries" (
+      "id" SERIAL NOT NULL,
+      "mediaType" TEXT NOT NULL,
+      "externalId" TEXT NOT NULL,
+      "title" TEXT,
+      "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      CONSTRAINT "dismissed_discoveries_pkey" PRIMARY KEY ("id")
+    )
+  `);
+  await prisma.$executeRawUnsafe(`
+    CREATE UNIQUE INDEX IF NOT EXISTS "dismissed_discoveries_mediaType_externalId_key"
+    ON "dismissed_discoveries"("mediaType", "externalId")
+  `);
+  dismissedTableReady = true;
+}
+
+async function getDismissedSets(mediaType) {
+  try {
+    await ensureDismissedTable();
+    const rows = await prisma.$queryRawUnsafe(
+      `SELECT "externalId", "title" FROM "dismissed_discoveries" WHERE "mediaType" = $1`,
+      mediaType
+    );
+    const byExtId = new Set();
+    const byTitle = new Set();
+    for (const r of rows || []) {
+      if (r.externalId) byExtId.add(String(r.externalId).trim().toLowerCase());
+      if (r.title) byTitle.add(normTitle(r.title));
+    }
+    return { byExtId, byTitle };
+  } catch (err) {
+    console.warn('Could not load dismissed_discoveries:', err.message);
+    return { byExtId: new Set(), byTitle: new Set() };
+  }
+}
+
+function isDismissedItem(dismissed, externalIds = [], title = '') {
+  for (const id of externalIds) {
+    if (id && dismissed.byExtId.has(String(id).trim().toLowerCase())) return true;
+  }
+  const nt = normTitle(title);
+  if (nt && dismissed.byTitle.has(nt)) return true;
+  return false;
+}
+
+// POST /api/admin/external-search/dismiss — Permanently hide an irrelevant discovered film/book/podcast
+router.post('/dismiss', ...requireAdmin, async (req, res) => {
+  const { mediaType, externalId, title } = req.body || {};
+  const validType = ['FILM', 'BOOK', 'PODCAST'].includes(mediaType) ? mediaType : null;
+  const extKey = String(externalId || normTitle(title || '')).trim();
+  if (!validType || !extKey) {
+    return res.status(400).json({ message: 'Valid mediaType (FILM, BOOK, PODCAST) and externalId or title are required.' });
+  }
+  try {
+    await ensureDismissedTable();
+    await prisma.$executeRawUnsafe(
+      `INSERT INTO "dismissed_discoveries" ("mediaType", "externalId", "title")
+       VALUES ($1, $2, $3)
+       ON CONFLICT ("mediaType", "externalId") DO UPDATE SET "title" = COALESCE(EXCLUDED."title", "dismissed_discoveries"."title")`,
+      validType,
+      extKey,
+      title ? String(title).trim().slice(0, 300) : null
+    );
+    res.json({ dismissed: true, mediaType: validType, externalId: extKey });
+  } catch (error) {
+    console.error('Error dismissing discovery item:', error.message);
+    res.status(500).json({ message: 'Failed to dismiss item.' });
+  }
+});
+
+// GET /api/admin/external-search/dismissed — List dismissed discovery items
+router.get('/dismissed', ...requireAdmin, async (req, res) => {
+  try {
+    await ensureDismissedTable();
+    const { mediaType } = req.query;
+    const rows = mediaType
+      ? await prisma.$queryRawUnsafe(
+          `SELECT "id", "mediaType", "externalId", "title", "createdAt" FROM "dismissed_discoveries" WHERE "mediaType" = $1 ORDER BY "createdAt" DESC LIMIT 200`,
+          String(mediaType)
+        )
+      : await prisma.$queryRawUnsafe(
+          `SELECT "id", "mediaType", "externalId", "title", "createdAt" FROM "dismissed_discoveries" ORDER BY "createdAt" DESC LIMIT 200`
+        );
+    res.json(rows || []);
+  } catch (error) {
+    res.status(500).json({ message: 'Failed to load dismissed items.' });
+  }
+});
+
+// DELETE /api/admin/external-search/dismiss/:id — Undo a dismissal
+router.delete('/dismiss/:id', ...requireAdmin, async (req, res) => {
+  const id = parseInt(req.params.id, 10);
+  if (Number.isNaN(id)) return res.status(400).json({ message: 'Invalid ID.' });
+  try {
+    await ensureDismissedTable();
+    await prisma.$executeRawUnsafe(`DELETE FROM "dismissed_discoveries" WHERE "id" = $1`, id);
+    res.json({ deleted: true, id });
+  } catch (error) {
+    res.status(500).json({ message: 'Failed to restore dismissed item.' });
+  }
+});
+
 // ============================================================================
 // FILMS & DOCUSERIES (TMDB + WatchMode)
 // ============================================================================
@@ -164,9 +271,10 @@ router.get('/discover-films', ...requireAdmin, async (req, res) => {
   const today = new Date().toISOString().slice(0, 10);
 
   try {
-    const [keywordIds, existingMaps] = await Promise.all([
+    const [keywordIds, existingMaps, dismissed] = await Promise.all([
       getTmdbWrongfulConvictionKeywordIds(),
       getExistingWorkMaps(['FILM', 'DOCUMENTARY', 'DOCUSERIES', 'TV_SERIES']),
+      getDismissedSets('FILM'),
     ]);
 
     const kwQuery = keywordIds.join('|');
@@ -227,6 +335,7 @@ router.get('/discover-films', ...requireAdmin, async (req, res) => {
       const k = `${item.media_type}:${item.id}`;
       if (seen.has(k)) continue;
       seen.add(k);
+      if (isDismissedItem(dismissed, [String(item.id), k], item.title)) continue;
       const existingWorkId = findExistingWorkId(existingMaps, [String(item.id), k], item.title);
       const alreadyInDb = Boolean(existingWorkId);
       if (hideExisting && alreadyInDb) continue;
@@ -492,7 +601,10 @@ router.get('/discover-books', ...requireAdmin, async (req, res) => {
   ];
 
   try {
-    const existingMaps = await getExistingWorkMaps(['BOOK']);
+    const [existingMaps, dismissed] = await Promise.all([
+      getExistingWorkMaps(['BOOK']),
+      getDismissedSets('BOOK'),
+    ]);
     const responses = await Promise.allSettled(
       queries.map((q) => {
         const params = {
@@ -514,6 +626,7 @@ router.get('/discover-books', ...requireAdmin, async (req, res) => {
       for (const vol of r.value.data?.items || []) {
         const shaped = shapeGoogleBook(vol, existingMaps);
         if (isFictionBook(shaped)) continue;
+        if (isDismissedItem(dismissed, [shaped.googleBooksId, shaped.isbn13], shaped.title)) continue;
         const dedupKey = normTitle(shaped.title);
         if (!dedupKey || seen.has(dedupKey)) continue;
         seen.add(dedupKey);
@@ -532,6 +645,7 @@ router.get('/discover-books', ...requireAdmin, async (req, res) => {
         if (r.status !== 'fulfilled') continue;
         for (const item of r.value) {
           if (isFictionBook(item)) continue;
+          if (isDismissedItem(dismissed, [item.googleBooksId, item.isbn13], item.title)) continue;
           const dedupKey = normTitle(item.title);
           if (!dedupKey || seen.has(dedupKey)) continue;
           seen.add(dedupKey);
@@ -654,7 +768,10 @@ router.get('/discover-podcasts', ...requireAdmin, async (req, res) => {
   ];
 
   try {
-    const existingMaps = await getExistingWorkMaps(['PODCAST_SERIES']);
+    const [existingMaps, dismissed] = await Promise.all([
+      getExistingWorkMaps(['PODCAST_SERIES']),
+      getDismissedSets('PODCAST'),
+    ]);
     const responses = await Promise.allSettled(
       queries.map((term) =>
         axios.get(ITUNES_SEARCH_URL, {
@@ -677,6 +794,7 @@ router.get('/discover-podcasts', ...requireAdmin, async (req, res) => {
       for (const item of r.value.data?.results || []) {
         const shaped = shapePodcastResult(item, existingMaps);
         if (isFictionPodcast(shaped)) continue;
+        if (isDismissedItem(dismissed, [shaped.collectionId, shaped.feedUrl], shaped.title)) continue;
         const dedupKey = normTitle(shaped.title);
         if (!dedupKey || seen.has(dedupKey)) continue;
         seen.add(dedupKey);
