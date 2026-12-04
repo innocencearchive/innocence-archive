@@ -4,7 +4,7 @@
 /* ========================================================================== */
 
 import React from 'react';
-// Removed unused imports: ExternalLink, Link
+import { Link } from 'react-router-dom';
 import { BRONZE_COLOR } from './themeconstants'; // Ensure this path is correct
 
 /**
@@ -38,10 +38,24 @@ const StoryNarrative = ({ storySections }) => {
               <h3 className={`text-md font-semibold ${BRONZE_COLOR} mb-1`}>
                 {section.subheading}
               </h3>
-              {/* Displaying group names */}
-              <p className="text-sm text-gray-400">
-                {section.text}
-              </p>
+              {/* Displaying clickable group links */}
+              {Array.isArray(section.groups) && section.groups.length > 0 ? (
+                <div className="flex flex-wrap gap-2 mt-1.5">
+                  {section.groups.map((g) => (
+                    <Link
+                      key={g.id || g.name}
+                      to={`/search?q=${encodeURIComponent(g.name)}`}
+                      className="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-medium bg-amber-950/60 border border-amber-700/60 text-amber-200 hover:bg-amber-900/70 hover:text-white transition-colors"
+                    >
+                      {g.name}
+                    </Link>
+                  ))}
+                </div>
+              ) : (
+                <p className="text-sm text-gray-400">
+                  {section.text}
+                </p>
+              )}
             </div>
           ))}
         </div>

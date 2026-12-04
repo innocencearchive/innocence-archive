@@ -220,11 +220,16 @@ router.get('/:id', async (req, res) => {
             }
           }
         },
-        groups: { 
-            select: { 
+        groups: {
+            select: {
                 id: true,
                 name: true,
-                description: true 
+                description: true,
+                members: {
+                  where: { isPublished: true },
+                  select: { id: true, firstName: true, lastName: true },
+                  orderBy: [{ lastName: 'asc' }, { firstName: 'asc' }],
+                },
             }
         },
         newsArticles: {
@@ -250,6 +255,27 @@ router.get('/:id', async (req, res) => {
     });
 
     if (singleIndividual && singleIndividual.isPublished) {
+      // Automatically include all other published co-members from shared groups in relatedIndividuals
+      const existingRelatedIds = new Set([
+        singleIndividual.id,
+        ...(singleIndividual.relatedIndividuals || []).map((r) => r.id),
+        ...(singleIndividual.relatedToIndividuals || []).map((r) => r.id),
+      ]);
+      const mergedRelated = [...(singleIndividual.relatedIndividuals || [])];
+      for (const grp of singleIndividual.groups || []) {
+        for (const member of grp.members || []) {
+          if (!existingRelatedIds.has(member.id)) {
+            existingRelatedIds.add(member.id);
+            mergedRelated.push({
+              id: member.id,
+              firstName: member.firstName,
+              lastName: member.lastName,
+              groupName: grp.name,
+            });
+          }
+        }
+      }
+      singleIndividual.relatedIndividuals = mergedRelated;
       console.log(`Found published individual with ID: ${idInt} including related data (with headlines).`);
       res.json(singleIndividual);
     } else {

@@ -85,7 +85,13 @@ function IndividualProfilePage() {
         const sections = [];
         if (individualData.groups && individualData.groups.length > 0) {
             const groupNames = individualData.groups.map(g => g.name).join(', ');
-            sections.push({ id: 'group-info-section', subheading: `Associated Group${individualData.groups.length > 1 ? 's' : ''}`, text: groupNames, isGroupInfo: true });
+            sections.push({
+                id: 'group-info-section',
+                subheading: `Associated Group${individualData.groups.length > 1 ? 's' : ''}`,
+                text: groupNames,
+                groups: individualData.groups,
+                isGroupInfo: true,
+            });
         }
         if (individualData.narrativeSummary) {
             sections.push({ id: 'summary-section', subheading: 'Narrative Overview', text: individualData.narrativeSummary });

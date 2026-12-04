@@ -302,6 +302,7 @@ router.get('/', async (req, res) => {
       { narrativeSummary: { contains: query, mode: 'insensitive' } },
       { firstName: { contains: query, mode: 'insensitive' } },
       { lastName: { contains: query, mode: 'insensitive' } },
+      { groups: { some: { name: { contains: query, mode: 'insensitive' } } } },
     ];
 
     if (query.includes(',')) {
