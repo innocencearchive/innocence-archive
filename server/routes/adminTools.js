@@ -895,7 +895,10 @@ router.get('/record/:resource/:id', async (req, res) => {
         },
       });
       if (!record) return res.status(404).json({ message: 'Media Work not found.' });
-      return res.json(record);
+      return res.json({
+        ...record,
+        subtitle: record.bookPurchaseDetails?.subtitle || '',
+      });
     }
 
     if (resource === 'mediaitems') {

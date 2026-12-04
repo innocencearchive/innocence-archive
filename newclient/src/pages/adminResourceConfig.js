@@ -107,6 +107,7 @@ export const ADMIN_RESOURCES = {
     ],
     fields: [
       { name: 'title', label: 'Title', type: 'text', required: true },
+      { name: 'subtitle', label: 'Subtitle (Books)', type: 'text' },
       {
         name: 'workType',
         label: 'Work Type',

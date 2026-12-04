@@ -10,7 +10,9 @@ const prisma = new PrismaClient();
 router.use((req, res, next) => {
   const ingestKey = process.env.PODCAST_INGEST_KEY;
   if (
-    (req.path === '/podcast-ingest' || req.path === '/podcast-ingest/processed') &&
+    (req.path === '/podcast-ingest' ||
+      req.path === '/podcast-ingest/processed' ||
+      req.path === '/books/split-subtitles') &&
     ingestKey &&
     req.headers['x-ingest-key'] === ingestKey
   ) {
@@ -484,6 +486,7 @@ router.get('/mediaworks/:id', async (req, res) => {
     }
     res.json({
       ...work,
+      subtitle: work.bookPurchaseDetails?.subtitle || '',
       linkedIndividuals: Array.from(indMap.values()),
     });
   } catch (error) {
@@ -577,6 +580,8 @@ router.put('/mediaworks/:id', async (req, res) => {
     const rawProviders = req.body.streamingProviders ?? req.body.streaming_providers;
     const providers = Array.isArray(rawProviders) ? normalizeStreamingProviders(rawProviders) : null;
     const bpdData = buildBookPurchaseData(req.body.bookPurchaseDetails);
+    const hasFlatSubtitle = !bpdData && req.body.subtitle !== undefined;
+    const flatSubtitleVal = hasFlatSubtitle ? (String(req.body.subtitle || '').trim() || null) : undefined;
     const hasIndIds = Array.isArray(req.body.individualIds);
     const indIds = hasIndIds
       ? [...new Set(req.body.individualIds.map((n) => parseInt(n, 10)).filter((n) => !Number.isNaN(n)))]
@@ -600,7 +605,16 @@ router.put('/mediaworks/:id', async (req, res) => {
                 upsert: { create: bpdData, update: bpdData },
               },
             }
-          : {}),
+          : hasFlatSubtitle
+            ? {
+                bookPurchaseDetails: {
+                  upsert: {
+                    create: { subtitle: flatSubtitleVal },
+                    update: { subtitle: flatSubtitleVal },
+                  },
+                },
+              }
+            : {}),
       },
       include: {
         streamingProviders: true,
@@ -646,6 +660,55 @@ router.put('/mediaworks/:id', async (req, res) => {
     }
 
     res.json(updated);
+  } catch (error) {
+    handlePrismaError(res, error, 'MediaWork');
+  }
+});
+
+router.post('/books/split-subtitles', async (req, res) => {
+  try {
+    const books = await prisma.mediaWork.findMany({
+      where: { workType: 'BOOK' },
+      include: { bookPurchaseDetails: true, items: { select: { id: true, itemTitle: true } } },
+      orderBy: { id: 'asc' },
+    });
+
+    const updated = [];
+    for (const b of books) {
+      const raw = (b.title || '').trim();
+      const idx = raw.indexOf(': ');
+      if (idx <= 0 || idx >= raw.length - 2) continue;
+      const mainTitle = raw.slice(0, idx).trim();
+      const sub = raw.slice(idx + 2).trim();
+      if (mainTitle.length < 2 || sub.length < 2) continue;
+
+      const finalSub = (b.bookPurchaseDetails?.subtitle || '').trim() || sub;
+      await prisma.mediaWork.update({
+        where: { id: b.id },
+        data: {
+          title: mainTitle,
+          bookPurchaseDetails: {
+            upsert: {
+              create: { subtitle: finalSub },
+              update: { subtitle: finalSub },
+            },
+          },
+        },
+      });
+
+      for (const it of b.items || []) {
+        if ((it.itemTitle || '').trim() === raw) {
+          await prisma.mediaItem.update({
+            where: { id: it.id },
+            data: { itemTitle: mainTitle },
+          });
+        }
+      }
+
+      updated.push({ id: b.id, title: mainTitle, subtitle: finalSub });
+    }
+
+    res.json({ totalBooks: books.length, splitCount: updated.length, updated });
   } catch (error) {
     handlePrismaError(res, error, 'MediaWork');
   }
