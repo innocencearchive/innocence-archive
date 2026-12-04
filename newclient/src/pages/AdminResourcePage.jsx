@@ -1,5 +1,5 @@
 // src/pages/AdminResourcePage.jsx
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import {
   ArrowLeft,
@@ -51,9 +51,11 @@ function AdminResourcePage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
 
-  const [search, setSearch] = useState('');
+  const [search, setSearch] = useState(searchParams.get('search') || '');
+  const [debouncedSearch, setDebouncedSearch] = useState(searchParams.get('search') || '');
   const [unverifiedOnly, setUnverifiedOnly] = useState(searchParams.get('unverified') === 'true');
   const workTypeFilter = searchParams.get('workType') || '';
+  const fetchSeqRef = useRef(0);
 
   const [lookups, setLookups] = useState({});
   const [modalOpen, setModalOpen] = useState(false);
@@ -89,28 +91,40 @@ function AdminResourcePage() {
     setLookups(Object.fromEntries(entries));
   }, [config]);
 
+  useEffect(() => {
+    const t = setTimeout(() => setDebouncedSearch(search.trim()), 250);
+    return () => clearTimeout(t);
+  }, [search]);
+
   const fetchRows = useCallback(async () => {
     if (!config) return;
+    const seq = ++fetchSeqRef.current;
     setLoading(true);
     setError(null);
     try {
       const params = {};
-      if (search.trim()) params.search = search.trim();
+      if (debouncedSearch) params.search = debouncedSearch;
       if (unverifiedOnly) params.unverifiedOnly = 'true';
       if (workTypeFilter && resource === 'mediaworks') params.workType = workTypeFilter;
       const res = await apiClient.get(config.endpoint, { params });
+      // Ignore stale responses from slower earlier requests (prevents search flash/reset)
+      if (seq !== fetchSeqRef.current) return;
       setRows(res.data);
     } catch (err) {
+      if (seq !== fetchSeqRef.current) return;
       setError(err.response?.data?.message || err.message || 'Failed to load records.');
     } finally {
-      setLoading(false);
+      if (seq === fetchSeqRef.current) setLoading(false);
     }
-  }, [config, search, unverifiedOnly, workTypeFilter, resource]);
+  }, [config, debouncedSearch, unverifiedOnly, workTypeFilter, resource]);
 
   useEffect(() => {
     fetchRows();
+  }, [fetchRows]);
+
+  useEffect(() => {
     fetchLookups();
-  }, [fetchRows, fetchLookups]);
+  }, [fetchLookups]);
 
   useEffect(() => {
     if (config && searchParams.get('action') === 'add') {

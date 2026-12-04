@@ -19,6 +19,8 @@ function AdminAuditPage() {
   const [loading, setLoading] = useState(true);
   const [activeTab, setActiveTab] = useState('duplicatePairs');
   const [mergingKey, setMergingKey] = useState(null);
+  const [manualKeepId, setManualKeepId] = useState('');
+  const [manualMergeId, setManualMergeId] = useState('');
   const [syncingVisibility, setSyncingVisibility] = useState(false);
   const [message, setMessage] = useState(null);
   const [error, setError] = useState(null);
@@ -190,6 +192,57 @@ function AdminAuditPage() {
                 <h2 className="text-lg font-semibold text-amber-400 flex items-center">
                   <GitMerge size={18} className="mr-2" /> Potential Duplicate Individuals
                 </h2>
+
+                {/* Manual Merge by ID (for spelling mismatches like Jamie Misskellie vs Jessie Misskelley) */}
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    const k = parseInt(manualKeepId, 10);
+                    const m = parseInt(manualMergeId, 10);
+                    if (!k || !m || k === m) {
+                      setError('Enter two different numeric Individual IDs (Keep ID and Merge & Delete ID).');
+                      return;
+                    }
+                    handleMerge(k, m, `ID #${k}`, `ID #${m}`).then(() => {
+                      setManualKeepId('');
+                      setManualMergeId('');
+                    });
+                  }}
+                  className="p-3.5 bg-gray-900/80 border border-gray-700 rounded-lg flex flex-wrap items-end gap-3 text-xs"
+                >
+                  <div>
+                    <label className="block text-gray-400 mb-1">Keep Individual ID (survivor)</label>
+                    <input
+                      type="number"
+                      min="1"
+                      value={manualKeepId}
+                      onChange={(e) => setManualKeepId(e.target.value)}
+                      placeholder="e.g. 1234"
+                      className="w-40 px-2.5 py-1.5 bg-gray-800 border border-gray-600 rounded text-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-gray-400 mb-1">Merge &amp; Delete ID (duplicate)</label>
+                    <input
+                      type="number"
+                      min="1"
+                      value={manualMergeId}
+                      onChange={(e) => setManualMergeId(e.target.value)}
+                      placeholder="e.g. 5678"
+                      className="w-40 px-2.5 py-1.5 bg-gray-800 border border-gray-600 rounded text-white"
+                    />
+                  </div>
+                  <button
+                    type="submit"
+                    disabled={mergingKey !== null || !manualKeepId || !manualMergeId}
+                    className="px-3.5 py-1.5 bg-amber-600 hover:bg-amber-700 disabled:opacity-40 text-white rounded font-semibold"
+                  >
+                    Merge by ID
+                  </button>
+                  <p className="text-[11px] text-gray-400 flex-1 min-w-[200px]">
+                    Transfers all source links, factors, organizations, groups, media appearances, and news links onto the Keep ID, fills blank fields, and deletes the duplicate.
+                  </p>
+                </form>
                 {(s.duplicatePairs || []).length === 0 ? (
                   <p className="text-sm text-green-400 flex items-center">
                     <CheckCircle2 size={16} className="mr-2" /> No potential duplicate individuals detected!
