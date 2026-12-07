@@ -33,6 +33,10 @@ FEEDS_FILE = BASE_DIR / "feeds.json"
 STATE_FILE = BASE_DIR / "state.json"
 STAGED_DIR = BASE_DIR / "staged"
 PROMO_RESEARCH_MD = REPO_ROOT / "docs" / "media" / "podcasts" / "future_research_promos.md"
+REPAIRS_NEEDED_MD = REPO_ROOT / "docs" / "media" / "podcasts" / "podcast_repairs_needed.md"
+
+RUNAWAY_LOOP_RE = re.compile(r"(.{15,100}?)\1{4,}", re.DOTALL)
+SENTENCE_END_RE = re.compile(r"""[.?!'")\]]$""")
 
 PROMO_TITLE_RE = re.compile(
     r"(?:^\s*(?:introducing|trailer|teaser|preview|sneak\s+peek|bonus\s+preview)\b"
@@ -69,6 +73,134 @@ def log_promo_for_future_research(podcast_title: str, ep_title: str, published: 
             f.write(line)
     except Exception as err:
         print(f"  Warning: failed to log promo to {PROMO_RESEARCH_MD}: {err}")
+
+
+def _norm_state(val: Optional[str]) -> str:
+    s = (val or "").strip().lower().replace(".", "")
+    if s in {"dc", "washington, dc", "washington dc", "district of columbia"}:
+        return "district of columbia"
+    return s
+
+
+def detect_quality_issues(payload: dict, ingest_result: Optional[dict], api_base_url: str) -> List[str]:
+    """Inspect extracted payload and post-ingest DB links for issues requiring human review."""
+    issues: List[str] = []
+
+    individuals = payload.get("individuals") or []
+    factors = payload.get("contributingFactors") or []
+    orgs = payload.get("organizations") or []
+    involved = payload.get("involvedPersons") or []
+
+    if not individuals:
+        issues.append("ZERO_INDIVIDUALS")
+    if not factors:
+        issues.append("ZERO_FACTORS")
+    if not involved and not orgs:
+        issues.append("ZERO_OIPS_AND_ORGS")
+
+    transcript = (payload.get("transcript") or "").strip()
+    if not transcript:
+        issues.append("EMPTY_TRANSCRIPT")
+    else:
+        words = len(transcript.split())
+        dur_sec = payload.get("durationSeconds")
+        if dur_sec and dur_sec >= 300:
+            dur_min = dur_sec / 60.0
+            wpm = round(words / dur_min)
+            if wpm < 105:
+                issues.append(f"LOW_WPM ({wpm} wpm — {words} words for {dur_min:.1f}m audio)")
+            elif wpm > 225:
+                issues.append(f"HIGH_WPM ({wpm} wpm — check for repetition)")
+        if not SENTENCE_END_RE.search(transcript):
+            tail = re.sub(r"\s+", " ", transcript[-60:])
+            issues.append(f"ABRUPT_TRANSCRIPT_END ('...{tail}')")
+        loop_m = RUNAWAY_LOOP_RE.search(transcript)
+        if loop_m:
+            snippet = re.sub(r"\s+", " ", loop_m.group(1))[:50]
+            issues.append(f"RUNAWAY_LOOP ('{snippet}')")
+
+    # Check pre-existing Individual matches for potential homonym collisions (state or convictionYear conflict)
+    if ingest_result and not ingest_result.get("dry_run"):
+        media_item_id = ingest_result.get("mediaItemId")
+        linked_count = ingest_result.get("linkedIndividuals", 0)
+        created_count = ingest_result.get("newIndividualsCreated", 0)
+        if media_item_id and linked_count > created_count and individuals:
+            try:
+                r = requests.get(
+                    f"{api_base_url.rstrip('/')}/mediaitems/{media_item_id}/individuals",
+                    timeout=10,
+                )
+                if r.ok:
+                    db_inds = r.json() or []
+                    ext_by_name = {
+                        (i["firstName"].strip().lower(), i["lastName"].strip().lower()): i
+                        for i in individuals
+                        if i.get("firstName") and i.get("lastName")
+                    }
+                    for db_ind in db_inds:
+                        if db_ind.get("importBatchId") == payload.get("importBatchId"):
+                            continue
+                        key = (
+                            (db_ind.get("firstName") or "").strip().lower(),
+                            (db_ind.get("lastName") or "").strip().lower(),
+                        )
+                        ext = ext_by_name.get(key)
+                        if not ext:
+                            continue
+                        full_name = f"{db_ind.get('firstName', '')} {db_ind.get('lastName', '')}".strip()
+                        ext_state = _norm_state(ext.get("caseLocationState"))
+                        db_state = _norm_state(db_ind.get("caseLocationState"))
+                        ext_year = ext.get("convictionYear")
+                        db_year = db_ind.get("convictionYear")
+                        if ext_state and db_state and ext_state != db_state:
+                            issues.append(
+                                f"POSSIBLE_HOMONYM_STATE_MISMATCH (linked ID #{db_ind.get('id')} {full_name} "
+                                f"[{db_ind.get('caseLocationState')}] vs audio [{ext.get('caseLocationState')}])"
+                            )
+                        elif ext_year and db_year and abs(int(ext_year) - int(db_year)) > 3:
+                            issues.append(
+                                f"POSSIBLE_HOMONYM_YEAR_MISMATCH (linked ID #{db_ind.get('id')} {full_name} "
+                                f"[conv={db_year}] vs audio [conv={ext_year}])"
+                            )
+            except Exception as verify_err:
+                print(f"  Warning: post-ingest homonym check skipped: {verify_err}")
+
+    return issues
+
+
+def log_episode_for_repair(
+    podcast_title: str,
+    ep_number: Optional[str],
+    ep_title: str,
+    media_item_id: Optional[int],
+    model_used: str,
+    issues: List[str],
+) -> None:
+    """Append flagged episodes requiring human review/repair to docs/media/podcasts/podcast_repairs_needed.md."""
+    try:
+        REPAIRS_NEEDED_MD.parent.mkdir(parents=True, exist_ok=True)
+        if not REPAIRS_NEEDED_MD.exists():
+            REPAIRS_NEEDED_MD.write_text(
+                "# Podcast Ingestion — Known Errors & Repairs Needed\n\n"
+                "| Date Flagged | MediaItem ID | Ep # | Episode Title | Model | Issues / Repairs Needed |\n"
+                "|---|---|---|---|---|---|\n",
+                encoding="utf-8",
+            )
+        existing = REPAIRS_NEEDED_MD.read_text(encoding="utf-8")
+        safe_title = (ep_title or "").replace("|", "-").strip()
+        id_cell = f"`#{media_item_id}`" if media_item_id else "*(dry-run)*"
+        if media_item_id and f"`#{media_item_id}`" in existing:
+            return
+        if not media_item_id and safe_title.lower() in existing.lower():
+            return
+        today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+        ep_num_cell = f"`#{ep_number}`" if ep_number else "—"
+        issues_cell = "; ".join(issues).replace("|", "/")
+        line = f"| {today} | {id_cell} | {ep_num_cell} | {safe_title} | `{model_used}` | {issues_cell} |\n"
+        with REPAIRS_NEEDED_MD.open("a", encoding="utf-8") as f:
+            f.write(line)
+    except Exception as err:
+        print(f"  Warning: failed to log repair entry to {REPAIRS_NEEDED_MD}: {err}")
 
 
 def is_network_offline_error(err: Exception) -> bool:
@@ -177,12 +309,6 @@ class PodcastExtraction(BaseModel):
         description="Executive summary of the episode (1 paragraph, max 8 sentences) followed by key case details."
     )
     keyQuotes: Optional[str] = None
-    transcript: str = Field(
-        description=(
-            "Full verbatim transcript of the podcast episode content, omitting any "
-            "third-party sponsor advertisements, dynamic ad reads, and cross-promotions for other shows."
-        )
-    )
     individuals: List[ExtractedIndividual] = Field(default_factory=list)
     contributingFactors: List[ContributingFactorCode] = Field(
         default_factory=list,
@@ -191,6 +317,12 @@ class PodcastExtraction(BaseModel):
     organizations: List[ExtractedOrganization] = Field(default_factory=list)
     involvedPersons: List[ExtractedInvolvedPerson] = Field(default_factory=list)
     externalLinks: List[ExtractedLink] = Field(default_factory=list)
+    transcript: str = Field(
+        description=(
+            "Full verbatim transcript of the podcast episode content, omitting any "
+            "third-party sponsor advertisements, dynamic ad reads, and cross-promotions for other shows."
+        )
+    )
 
 
 # --- Helpers ---
@@ -424,11 +556,10 @@ def process_episode(
     prompt = (
         f"You are a professional research assistant for The Innocence Archive.\n"
         f"Listen to the attached podcast audio and use the RSS metadata below to:\n"
-        f"1. Produce an accurate verbatim transcript of the episode content ONLY "
+        f"1. First extract all structured case data (executive summary, key quotes, wrongfully convicted "
+        f"individuals, contributing factors, organizations, other involved persons, and mentioned external links).\n"
+        f"2. Then produce an accurate verbatim transcript of the episode content ONLY "
         f"(omit all third-party sponsor ads, dynamic ad reads, and promos for other podcasts).\n"
-        f"2. Extract all structured case data (wrongfully convicted individuals, "
-        f"contributing factors, organizations, other involved persons, key quotes, "
-        f"executive summary, and any mentioned external links).\n"
         f"3. For individuals and involvedPersons, ONLY include people whose actual first AND last names "
         f"are explicitly stated. Do NOT invent or use placeholders like 'Unknown' or 'N/A', and NEVER put "
         f"titles or ranks (e.g., 'Detective', 'Judge', 'Officer', 'Dr.', 'Attorney') in firstName or lastName. "
@@ -474,6 +605,7 @@ def process_episode(
             print(f"  Smart rotation: trying {', '.join(healthy_models)} first ({', '.join(cooled_models)} cooling down from 503s)")
 
         response = None
+        model_used = ""
         last_err = None
         all_quota_exhausted = True
         for candidate_model in ordered_candidates:
@@ -489,14 +621,17 @@ def process_episode(
                             response_schema=PodcastExtraction,
                         ),
                     )
+                    model_used = candidate_model
                     model_503_streaks[candidate_model] = 0
                     model_cooldowns[candidate_model] = 0
                     break
                 except Exception as gen_err:
                     last_err = gen_err
                     if is_rate_limit_error(gen_err):
+                        quota_val_m = re.search(r"quota_?value['\"]?\s*[:=]\s*['\"]?(\d+)", str(gen_err), re.IGNORECASE)
+                        quota_note = f" [reported cap={quota_val_m.group(1)}]" if quota_val_m else ""
                         if "PERDAY" in str(gen_err).upper() or "PER DAY" in str(gen_err).upper():
-                            print(f"  {candidate_model} hit daily quota cap (429). Rotating to next model if available...")
+                            print(f"  {candidate_model} hit daily quota cap (429){quota_note}. Rotating to next model if available...")
                             exhausted_models.add(candidate_model)
                             break
                         if attempt == 0:
@@ -586,7 +721,12 @@ def process_episode(
         print("\n--- DRY RUN JSON OUTPUT (transcript abbreviated) ---")
         print(json.dumps(preview, indent=2))
         print("--- END DRY RUN JSON OUTPUT ---\n")
-        return {"dry_run": True, "file": str(out_path)}
+        dry_res = {"dry_run": True, "file": str(out_path), "modelUsed": model_used}
+        issues = detect_quality_issues(payload, dry_res, api_base_url)
+        if issues:
+            dry_res["reviewFlags"] = issues
+            print(f"  [REVIEW NEEDED] Quality flags detected: {'; '.join(issues)}")
+        return dry_res
 
     headers = {"Content-Type": "application/json"}
     if ingest_key:
@@ -599,13 +739,28 @@ def process_episode(
         failed_path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
         print(f"  Saved failed-upload JSON to {failed_path} (HTTP {resp.status_code}: {resp.text[:300]})")
         resp.raise_for_status()
-    return resp.json()
+    ingest_res = resp.json()
+    ingest_res["modelUsed"] = model_used
+    issues = detect_quality_issues(payload, ingest_res, api_base_url)
+    if issues:
+        ingest_res["reviewFlags"] = issues
+        print(f"  [REVIEW NEEDED] Flagged '{title}' in podcast_repairs_needed.md: {'; '.join(issues)}")
+        log_episode_for_repair(
+            podcast_title=feed_cfg["podcastTitle"],
+            ep_number=payload.get("episodeNumber"),
+            ep_title=title,
+            media_item_id=ingest_res.get("mediaItemId"),
+            model_used=model_used or "unknown",
+            issues=issues,
+        )
+    return ingest_res
 
 
 def main():
     load_dotenv(BASE_DIR / ".env")
+    default_limit = int(os.environ.get("DAILY_CAPTURE_LIMIT", "40"))
     parser = argparse.ArgumentParser(description="Daily podcast capture & Gemini extraction.")
-    parser.add_argument("--limit", type=int, default=40, help="Max new episodes to process per run (default: 40).")
+    parser.add_argument("--limit", type=int, default=default_limit, help=f"Max new episodes to process per run (default: {default_limit}, or DAILY_CAPTURE_LIMIT in .env).")
     parser.add_argument("--delay", type=int, default=15, help="Seconds to pause between episodes for Free Tier TPM safety (default: 15).")
     parser.add_argument("--model", type=str, default="", help="Override GEMINI_MODEL for this run (disables fallback when explicitly set).")
     parser.add_argument("--dry-run", action="store_true", help="Save JSON locally to staged/ instead of posting to API.")
@@ -646,109 +801,125 @@ def main():
     )
 
     processed_count = 0
+    flagged_count = 0
+    model_usage_counts: dict = {}
     consecutive_network_errors = 0
     consecutive_503_errors = 0
-    for feed_cfg in feeds:
-        if not feed_cfg.get("active", True):
-            continue
-        print(f"Checking feed: {feed_cfg['podcastTitle']} ({feed_cfg['rssUrl']})")
-        feed_resp = requests.get(feed_cfg["rssUrl"], headers={"User-Agent": "InnocenceArchiveBot/1.0"}, timeout=30)
-        if not feed_resp.ok:
-            print(f"  Warning: RSS fetch failed with HTTP {feed_resp.status_code} for {feed_cfg['rssUrl']}")
-            continue
-        parsed = feedparser.parse(feed_resp.content)
-        if not parsed.entries:
-            print(f"  Warning: 0 entries parsed from {feed_cfg['rssUrl']}")
-            continue
-
-        for entry in parsed.entries:
-            if processed_count >= args.limit:
-                print(f"Reached --limit {args.limit}. Stopping.")
-                return
-            guid = entry.get("id") or entry.get("link") or entry.get("title")
-            if not guid:
+    try:
+        for feed_cfg in feeds:
+            if not feed_cfg.get("active", True):
                 continue
-            ep_title = (entry.get("title") or "").strip()
-            canonical_key = compute_canonical_key(feed_cfg["podcastTitle"], entry)
-            title_key = f"{feed_cfg['podcastTitle'].strip().lower()}::{ep_title.lower()}"
-
-            if not args.refresh_existing and (
-                guid in state["processed"]
-                or canonical_key in remote_canonical_keys
-                or title_key in remote_title_keys
-            ):
+            print(f"Checking feed: {feed_cfg['podcastTitle']} ({feed_cfg['rssUrl']})")
+            feed_resp = requests.get(feed_cfg["rssUrl"], headers={"User-Agent": "InnocenceArchiveBot/1.0"}, timeout=30)
+            if not feed_resp.ok:
+                print(f"  Warning: RSS fetch failed with HTTP {feed_resp.status_code} for {feed_cfg['rssUrl']}")
+                continue
+            parsed = feedparser.parse(feed_resp.content)
+            if not parsed.entries:
+                print(f"  Warning: 0 entries parsed from {feed_cfg['rssUrl']}")
                 continue
 
-            if is_promo_or_preview_episode(ep_title):
-                print(f"Skipping promo/preview episode (logged to future_research_promos.md): {ep_title}")
-                log_promo_for_future_research(
-                    podcast_title=feed_cfg["podcastTitle"],
-                    ep_title=ep_title,
-                    published=entry.get("published") or "",
-                    link=entry.get("link") or get_mp3_url(entry) or "",
-                )
-                if not args.dry_run:
-                    state["processed"][guid] = {
-                        "podcast": feed_cfg["podcastTitle"],
-                        "title": ep_title,
-                        "skippedPromo": True,
-                        "processedAt": datetime.now(timezone.utc).isoformat(),
-                    }
-                    save_state(state)
-                continue
-
-            print(f"Processing episode: {entry.get('title')}")
-            try:
-                res = process_episode(
-                    client=client,
-                    models_to_try=models_to_try,
-                    exhausted_models=exhausted_models,
-                    model_503_streaks=model_503_streaks,
-                    model_cooldowns=model_cooldowns,
-                    feed_cfg=feed_cfg,
-                    feed_link=parsed.feed.get("link", ""),
-                    entry=entry,
-                    dry_run=args.dry_run,
-                    refresh_existing=args.refresh_existing,
-                    api_base_url=api_base_url,
-                    ingest_key=ingest_key,
-                )
-                print(f"  Result: {res}")
-                consecutive_network_errors = 0
-                consecutive_503_errors = 0
-                if not args.dry_run:
-                    state["processed"][guid] = {
-                        "podcast": feed_cfg["podcastTitle"],
-                        "title": entry.get("title"),
-                        "processedAt": datetime.now(timezone.utc).isoformat(),
-                    }
-                    save_state(state)
-                processed_count += 1
-                if processed_count < args.limit and args.delay > 0:
-                    print(f"  Pausing {args.delay}s before next episode...")
-                    time.sleep(args.delay)
-            except QuotaExhaustedError as qerr:
-                print(f"  Stopping run cleanly due to Gemini quota limit: {qerr}")
-                return
-            except ServiceUnavailableError as serr:
-                print(f"  Error processing '{entry.get('title')}': {serr}")
-                consecutive_503_errors += 1
-                if consecutive_503_errors >= 2:
-                    print("  Aborting run cleanly after 2 consecutive 503/unavailable episodes to preserve daily quota.")
+            for entry in parsed.entries:
+                if processed_count >= args.limit:
+                    print(f"Reached --limit {args.limit}. Stopping.")
                     return
-            except Exception as err:
-                print(f"  Error processing '{entry.get('title')}': {err}")
-                err_text = str(err)
-                if any(tok in err_text for tok in ("403", "PERMISSION_DENIED", "API_KEY_INVALID", "reported as leaked")):
-                    print("  Aborting run immediately: Gemini API key was rejected (403/invalid/leaked). Update GEMINI_API_KEY in scripts/podcast_pipeline/.env and retry.")
-                    return
-                if is_network_offline_error(err):
-                    consecutive_network_errors += 1
-                    if consecutive_network_errors >= 3:
-                        print("  Aborting run cleanly after 3 consecutive network/offline errors.")
-                        return
-                else:
+                guid = entry.get("id") or entry.get("link") or entry.get("title")
+                if not guid:
+                    continue
+                ep_title = (entry.get("title") or "").strip()
+                canonical_key = compute_canonical_key(feed_cfg["podcastTitle"], entry)
+                title_key = f"{feed_cfg['podcastTitle'].strip().lower()}::{ep_title.lower()}"
+
+                if not args.refresh_existing and (
+                    guid in state["processed"]
+                    or canonical_key in remote_canonical_keys
+                    or title_key in remote_title_keys
+                ):
+                    continue
+
+                if is_promo_or_preview_episode(ep_title):
+                    print(f"Skipping promo/preview episode (logged to future_research_promos.md): {ep_title}")
+                    log_promo_for_future_research(
+                        podcast_title=feed_cfg["podcastTitle"],
+                        ep_title=ep_title,
+                        published=entry.get("published") or "",
+                        link=entry.get("link") or get_mp3_url(entry) or "",
+                    )
+                    if not args.dry_run:
+                        state["processed"][guid] = {
+                            "podcast": feed_cfg["podcastTitle"],
+                            "title": ep_title,
+                            "skippedPromo": True,
+                            "processedAt": datetime.now(timezone.utc).isoformat(),
+                        }
+                        save_state(state)
+                    continue
+
+                print(f"Processing episode: {entry.get('title')}")
+                try:
+                    res = process_episode(
+                        client=client,
+                        models_to_try=models_to_try,
+                        exhausted_models=exhausted_models,
+                        model_503_streaks=model_503_streaks,
+                        model_cooldowns=model_cooldowns,
+                        feed_cfg=feed_cfg,
+                        feed_link=parsed.feed.get("link", ""),
+                        entry=entry,
+                        dry_run=args.dry_run,
+                        refresh_existing=args.refresh_existing,
+                        api_base_url=api_base_url,
+                        ingest_key=ingest_key,
+                    )
+                    print(f"  Result: {res}")
+                    used_m = res.get("modelUsed") or "unknown"
+                    model_usage_counts[used_m] = model_usage_counts.get(used_m, 0) + 1
+                    review_flags = res.get("reviewFlags") or []
+                    if review_flags:
+                        flagged_count += 1
                     consecutive_network_errors = 0
+                    consecutive_503_errors = 0
+                    if not args.dry_run:
+                        state_entry = {
+                            "podcast": feed_cfg["podcastTitle"],
+                            "title": entry.get("title"),
+                            "modelUsed": used_m,
+                            "processedAt": datetime.now(timezone.utc).isoformat(),
+                        }
+                        if review_flags:
+                            state_entry["needsReview"] = True
+                            state_entry["reviewFlags"] = review_flags
+                        state["processed"][guid] = state_entry
+                        save_state(state)
+                    processed_count += 1
+                    if processed_count < args.limit and args.delay > 0:
+                        print(f"  Pausing {args.delay}s before next episode...")
+                        time.sleep(args.delay)
+                except QuotaExhaustedError as qerr:
+                    print(f"  Stopping run cleanly due to Gemini quota limit: {qerr}")
+                    return
+                except ServiceUnavailableError as serr:
+                    print(f"  Error processing '{entry.get('title')}': {serr}")
+                    consecutive_503_errors += 1
+                    if consecutive_503_errors >= 2:
+                        print("  Aborting run cleanly after 2 consecutive 503/unavailable episodes to preserve daily quota.")
+                        return
+                except Exception as err:
+                    print(f"  Error processing '{entry.get('title')}': {err}")
+                    err_text = str(err)
+                    if any(tok in err_text for tok in ("403", "PERMISSION_DENIED", "API_KEY_INVALID", "reported as leaked")):
+                        print("  Aborting run immediately: Gemini API key was rejected (403/invalid/leaked). Update GEMINI_API_KEY in scripts/podcast_pipeline/.env and retry.")
+                        return
+                    if is_network_offline_error(err):
+                        consecutive_network_errors += 1
+                        if consecutive_network_errors >= 3:
+                            print("  Aborting run cleanly after 3 consecutive network/offline errors.")
+                            return
+                    else:
+                        consecutive_network_errors = 0
+    finally:
+        by_model = ", ".join(f"{m}={c}" for m, c in model_usage_counts.items()) or "none"
+        print(f"Run summary: {processed_count} episode(s) processed | By model: {by_model} | Flagged for review: {flagged_count}")
 
 
 if __name__ == "__main__":
