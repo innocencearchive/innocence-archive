@@ -104,6 +104,7 @@
   - [x] Removed unused `newclient/src/components/MockData.jsx`.
   - [x] Cleaned up outdated `TODO: Add POST/PUT/DELETE` comments in public `server/routes/*.js` files (superseded by `/api/admin`).
   - [x] Replaced outdated `README.txt` with current `README.md` reflecting `newclient/`, `server/`, and `scripts/podcast_pipeline/`.
+- [ ] **Review `gemini-3.5-flash-lite` fallback in `server/routes/adminTools.js`**: Evaluate whether to keep or remove `gemini-3.5-flash-lite` as the 3rd fallback model on `POST /api/admin/tools/individuals/:id/draft-story` (removed from `scripts/podcast_pipeline/daily_capture.py` after dry-run testing showed runaway JSON loops and name/transcript accuracy issues on long podcast audio).
 
 ---
 
