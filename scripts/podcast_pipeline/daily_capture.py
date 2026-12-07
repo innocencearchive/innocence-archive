@@ -605,7 +605,7 @@ def process_episode(
 def main():
     load_dotenv(BASE_DIR / ".env")
     parser = argparse.ArgumentParser(description="Daily podcast capture & Gemini extraction.")
-    parser.add_argument("--limit", type=int, default=60, help="Max new episodes to process per run (default: 60).")
+    parser.add_argument("--limit", type=int, default=40, help="Max new episodes to process per run (default: 40).")
     parser.add_argument("--delay", type=int, default=15, help="Seconds to pause between episodes for Free Tier TPM safety (default: 15).")
     parser.add_argument("--model", type=str, default="", help="Override GEMINI_MODEL for this run (disables fallback when explicitly set).")
     parser.add_argument("--dry-run", action="store_true", help="Save JSON locally to staged/ instead of posting to API.")
@@ -622,11 +622,10 @@ def main():
         primary_model = os.environ.get("GEMINI_MODEL", "gemini-3.6-flash").strip()
         fallback_raw = os.environ.get(
             "GEMINI_FALLBACK_MODELS",
-            os.environ.get("GEMINI_FALLBACK_MODEL", "gemini-3.8-flash,gemini-3.5-flash-lite"),
+            os.environ.get("GEMINI_FALLBACK_MODEL", "gemini-3.6-flash,gemini-3.8-flash"),
         )
         fallback_list = [m.strip() for m in fallback_raw.split(",") if m.strip()]
-        # Always include gemini-3.5-flash-lite as an extra low-contention free-tier bucket
-        models_to_try = [m for m in [primary_model, *fallback_list, "gemini-3.5-flash-lite"] if m]
+        models_to_try = [m for m in [primary_model, *fallback_list] if m]
         # Preserve order, deduplicate
         models_to_try = list(dict.fromkeys(models_to_try))
     exhausted_models: set = set()
