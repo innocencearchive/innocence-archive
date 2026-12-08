@@ -2,7 +2,9 @@
 
 **Live Site:** [innocencearchive.org](https://innocencearchive.org)
 
-The Innocence Archive is a searchable public database and media index documenting wrongful convictions in the United States — connecting individuals, contributing factors, legal and advocacy organizations, news coverage, books, films, documentaries, and podcasts.
+The Innocence Archive is an open nonprofit case hub, legal-update aggregator, and media archive documenting wrongfully convicted individuals — past and present, in the United States and worldwide — connecting each person's case history with ongoing court developments, systemic contributing factors, advocacy organizations, books, films, documentaries, and podcast transcripts.
+
+See [mission_statement.md](mission_statement.md) for our nonprofit mission and [docs/CASE_HUB_STRATEGY.md](docs/CASE_HUB_STRATEGY.md) for the Case Hub, News Aggregator, Public Submissions, and Homepage architecture.
 
 ## Architecture
 
