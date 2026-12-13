@@ -551,6 +551,41 @@ router.get('/admin/articles', requireAdmin, async (req, res) => {
     const homepageOnly = req.query.homepageOnly === 'true';
     const page = Math.max(parseInt(req.query.page, 10) || 1, 1);
     const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 30, 1), 100);
+    const sortBy = String(req.query.sortBy || 'homepage').trim().toLowerCase();
+    const sortDir = String(req.query.sortDir || 'desc').trim().toLowerCase() === 'asc' ? 'asc' : 'desc';
+
+    let orderBy;
+    switch (sortBy) {
+      case 'date':
+        orderBy = [
+          { publishedAt: { sort: sortDir, nulls: 'last' } },
+          { createdAt: sortDir },
+        ];
+        break;
+      case 'category':
+        orderBy = [
+          { category: sortDir },
+          { publishedAt: { sort: 'desc', nulls: 'last' } },
+          { createdAt: 'desc' },
+        ];
+        break;
+      case 'headline':
+        orderBy = [
+          { headline: sortDir },
+          { publishedAt: { sort: 'desc', nulls: 'last' } },
+          { createdAt: 'desc' },
+        ];
+        break;
+      case 'homepage':
+      default:
+        orderBy = [
+          { showOnHomepage: sortDir },
+          { isPinned: sortDir },
+          { publishedAt: { sort: 'desc', nulls: 'last' } },
+          { createdAt: 'desc' },
+        ];
+        break;
+    }
 
     const where = {};
     if (category && VALID_CATEGORIES.has(category)) where.category = category;
@@ -567,12 +602,7 @@ router.get('/admin/articles', requireAdmin, async (req, res) => {
     const [items, total] = await Promise.all([
       prisma.newsArticle.findMany({
         where,
-        orderBy: [
-          { isPinned: 'desc' },
-          { showOnHomepage: 'desc' },
-          { publishedAt: { sort: 'desc', nulls: 'last' } },
-          { createdAt: 'desc' },
-        ],
+        orderBy,
         skip: (page - 1) * limit,
         take: limit,
         include: ARTICLE_INCLUDE,

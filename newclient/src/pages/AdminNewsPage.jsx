@@ -26,6 +26,9 @@ import {
   BookOpen,
   Loader2,
   Upload,
+  ArrowUp,
+  ArrowDown,
+  ArrowUpDown,
 } from 'lucide-react';
 import apiClient from '../apiClient';
 import { BRONZE_COLOR, BRONZE_BORDER } from '../components/themeconstants';
@@ -66,6 +69,8 @@ function AdminNewsPage() {
   const [filterCat, setFilterCat] = useState('');
   const [filterStatus, setFilterStatus] = useState('');
   const [filterHomepageOnly, setFilterHomepageOnly] = useState(false);
+  const [sortBy, setSortBy] = useState('homepage'); // homepage | headline | category | date
+  const [sortDir, setSortDir] = useState('desc'); // asc | desc
 
   // --- Tab 2: Composer / Editor ---
   const [form, setForm] = useState(EMPTY_FORM);
@@ -102,6 +107,8 @@ function AdminNewsPage() {
       if (filterCat) params.set('category', filterCat);
       if (filterStatus) params.set('status', filterStatus);
       if (filterHomepageOnly) params.set('homepageOnly', 'true');
+      params.set('sortBy', sortBy);
+      params.set('sortDir', sortDir);
       const res = await apiClient.get(`/news/admin/articles?${params.toString()}`);
       setArticles(res.data?.items || []);
       setArticlesTotal(res.data?.total || 0);
@@ -121,7 +128,34 @@ function AdminNewsPage() {
   useEffect(() => {
     loadArticles(1);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [filterCat, filterStatus, filterHomepageOnly]);
+  }, [filterCat, filterStatus, filterHomepageOnly, sortBy, sortDir]);
+
+  const handleSort = (col) => {
+    if (sortBy === col) {
+      setSortDir((prev) => (prev === 'desc' ? 'asc' : 'desc'));
+    } else {
+      setSortBy(col);
+      setSortDir(col === 'category' || col === 'headline' ? 'asc' : 'desc');
+    }
+  };
+
+  const renderSortHeader = (col, label) => {
+    const active = sortBy === col;
+    const Icon = !active ? ArrowUpDown : sortDir === 'asc' ? ArrowUp : ArrowDown;
+    return (
+      <button
+        type="button"
+        onClick={() => handleSort(col)}
+        className={`inline-flex items-center gap-1 font-semibold transition-colors select-none ${
+          active ? 'text-amber-300' : 'text-gray-400 hover:text-gray-200'
+        }`}
+        title={`Sort by ${label}`}
+      >
+        <span>{label}</span>
+        <Icon className={`w-3.5 h-3.5 ${active ? 'text-amber-400' : 'text-gray-500'}`} />
+      </button>
+    );
+  };
 
   // Typeahead: Individuals
   useEffect(() => {
@@ -583,11 +617,11 @@ function AdminNewsPage() {
                 <table className="w-full text-left text-xs border-collapse">
                   <thead>
                     <tr className="border-b border-gray-700 text-gray-400">
-                      <th className="py-2 pr-3">Homepage / Pin</th>
-                      <th className="py-2 pr-3">Headline &amp; Details</th>
-                      <th className="py-2 pr-3">Category</th>
+                      <th className="py-2 pr-3">{renderSortHeader('homepage', 'Homepage / Pin')}</th>
+                      <th className="py-2 pr-3">{renderSortHeader('headline', 'Headline & Details')}</th>
+                      <th className="py-2 pr-3">{renderSortHeader('category', 'Category')}</th>
                       <th className="py-2 pr-3">Linked</th>
-                      <th className="py-2 pr-3">Date</th>
+                      <th className="py-2 pr-3">{renderSortHeader('date', 'Date')}</th>
                       <th className="py-2 text-right">Actions</th>
                     </tr>
                   </thead>
