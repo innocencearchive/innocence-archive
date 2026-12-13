@@ -37,7 +37,7 @@ const requireAdminOrIngestKey = (req, res, next) => {
 const RECOMMENDED_NEWS_SOURCES = [
   {
     name: 'Innocence Project',
-    feedUrl: 'https://innocenceproject.org/wp-json/wp/v2/posts?per_page=20',
+    feedUrl: 'https://innocenceproject.org/wp-json/wp/v2/news?per_page=20',
     websiteUrl: 'https://innocenceproject.org/news/',
     notes: 'Dedicated wrongful-conviction source (auto-publishes on daily sync).',
   },
@@ -82,10 +82,11 @@ function isDedicatedInnocenceSource(sourceName) {
 }
 
 async function fetchAndParseFeed(rawFeedUrl) {
-  // Innocence Project's /feed/ returns empty RSS; transparently upgrade to their live WP JSON posts feed
+  // Innocence Project publishes under the custom post type "news"; both /feed/ and /wp-json/wp/v2/posts return 0 items.
+  // Transparently upgrade either legacy URL to their live WP JSON news endpoint.
   let feedUrl = String(rawFeedUrl || '').trim();
-  if (/^https?:\/\/(?:www\.)?innocenceproject\.org\/feed\/?$/i.test(feedUrl)) {
-    feedUrl = 'https://innocenceproject.org/wp-json/wp/v2/posts?per_page=20';
+  if (/^https?:\/\/(?:www\.)?innocenceproject\.org\/(?:feed\/?|wp-json\/wp\/v2\/posts(?:\?.*)?)$/i.test(feedUrl)) {
+    feedUrl = 'https://innocenceproject.org/wp-json/wp/v2/news?per_page=20';
   }
 
   const isWpJson = feedUrl.includes('/wp-json/');
@@ -103,12 +104,25 @@ async function fetchAndParseFeed(rawFeedUrl) {
   if (isWpJson || Array.isArray(response.data)) {
     const posts = Array.isArray(response.data) ? response.data : [];
     return posts
-      .map((p) => ({
-        headline: stripHtml(p?.title?.rendered || ''),
-        url: (p?.link || '').trim() || null,
-        summary: stripHtml(p?.excerpt?.rendered || '').slice(0, 420) || null,
-        publishedAt: p?.date ? new Date(p.date).toISOString() : null,
-      }))
+      .map((p) => {
+        const rawSummary =
+          p?.excerpt?.rendered ||
+          p?.yoast_head_json?.description ||
+          p?.yoast_head_json?.og_description ||
+          p?.content?.rendered ||
+          '';
+        const rawDate = p?.date_gmt
+          ? (String(p.date_gmt).endsWith('Z') ? p.date_gmt : `${p.date_gmt}Z`)
+          : p?.date || null;
+        const parsedDate = rawDate ? new Date(rawDate) : null;
+        const publishedAt = parsedDate && !Number.isNaN(parsedDate.getTime()) ? parsedDate.toISOString() : null;
+        return {
+          headline: stripHtml(p?.title?.rendered || ''),
+          url: (p?.link || '').trim() || null,
+          summary: stripHtml(rawSummary).slice(0, 420) || null,
+          publishedAt,
+        };
+      })
       .filter((i) => i.headline && i.url)
       .slice(0, 40);
   }

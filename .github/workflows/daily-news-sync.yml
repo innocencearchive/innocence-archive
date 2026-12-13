@@ -11,16 +11,35 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Trigger Innocence Archive RSS Sync
+        env:
+          API_BASE_URL: ${{ secrets.API_BASE_URL }}
+          PODCAST_INGEST_KEY: ${{ secrets.PODCAST_INGEST_KEY }}
         run: |
-          echo "Calling POST /api/news/admin/sources/sync-all..."
+          if [ -z "$PODCAST_INGEST_KEY" ]; then
+            echo "::error::Missing GitHub secret PODCAST_INGEST_KEY. Add it under Settings -> Secrets and variables -> Actions to match Render's PODCAST_INGEST_KEY."
+            exit 1
+          fi
+
+          BASE_URL="${API_BASE_URL:-https://innocence-archive-api.onrender.com/api}"
+          BASE_URL="${BASE_URL%/}"
+          case "$BASE_URL" in
+            */api) ;;
+            *) BASE_URL="${BASE_URL}/api" ;;
+          esac
+
+          TARGET_URL="${BASE_URL}/news/admin/sources/sync-all"
+          echo "Calling POST ${TARGET_URL}..."
+
           RESPONSE=$(curl -sS -w "\nHTTP_STATUS:%{http_code}" \
-            -X POST "${{ secrets.API_BASE_URL || 'https://innocence-archive-api.onrender.com/api' }}/news/admin/sources/sync-all" \
+            -X POST "$TARGET_URL" \
             -H "Content-Type: application/json" \
-            -H "X-Ingest-Key: ${{ secrets.PODCAST_INGEST_KEY }}" \
+            -H "X-Ingest-Key: ${PODCAST_INGEST_KEY}" \
+            -d '{}' \
             --max-time 120)
           echo "$RESPONSE"
-          STATUS=$(echo "$RESPONSE" | tail -n1 | sed 's/HTTP_STATUS://')
-          if [ "$STATUS" -lt 200 ] || [ "$STATUS" -ge 300 ]; then
-            echo "News sync failed with HTTP $STATUS"
+
+          STATUS=$(printf '%s\n' "$RESPONSE" | tail -n1 | sed 's/HTTP_STATUS://')
+          if ! [[ "$STATUS" =~ ^[0-9]+$ ]] || [ "$STATUS" -lt 200 ] || [ "$STATUS" -ge 300 ]; then
+            echo "::error::News sync failed with HTTP ${STATUS:-unknown}"
             exit 1
           fi
