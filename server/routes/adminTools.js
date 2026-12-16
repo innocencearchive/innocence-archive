@@ -27,6 +27,33 @@ function normStr(v) {
   return (v || '').toString().trim().toLowerCase();
 }
 
+function makeDuplicatePairKey(id1, id2) {
+  const a = parseInt(id1, 10);
+  const b = parseInt(id2, 10);
+  if (!Number.isInteger(a) || !Number.isInteger(b) || a <= 0 || b <= 0 || a === b) return null;
+  return a < b ? `${a}:${b}` : `${b}:${a}`;
+}
+
+let dismissedTableEnsured = false;
+async function ensureDismissedPairsTable() {
+  if (dismissedTableEnsured) return;
+  await prisma.$executeRawUnsafe(`
+    CREATE TABLE IF NOT EXISTS "dismissed_discoveries" (
+      "id" SERIAL NOT NULL,
+      "mediaType" TEXT NOT NULL,
+      "externalId" TEXT NOT NULL,
+      "title" TEXT,
+      "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      CONSTRAINT "dismissed_discoveries_pkey" PRIMARY KEY ("id")
+    )
+  `);
+  await prisma.$executeRawUnsafe(`
+    CREATE UNIQUE INDEX IF NOT EXISTS "dismissed_discoveries_mediaType_externalId_key"
+    ON "dismissed_discoveries"("mediaType", "externalId")
+  `);
+  dismissedTableEnsured = true;
+}
+
 // --- 1. Unified Validation Queue ---
 
 router.get('/validation-queue', async (req, res) => {
@@ -539,7 +566,16 @@ router.get('/audit', async (req, res) => {
       }),
     ]);
 
-    // Detect potential duplicate individuals (same lastName + matching first 3 chars of firstName)
+    await ensureDismissedPairsTable();
+    const dismissedPairRows = await prisma.$queryRawUnsafe(
+      `SELECT "id", "externalId", "title", "createdAt"
+       FROM "dismissed_discoveries"
+       WHERE "mediaType" = 'DUPLICATE_PAIR'
+       ORDER BY "createdAt" DESC`
+    );
+    const dismissedPairKeys = new Set((dismissedPairRows || []).map((r) => String(r.externalId)));
+
+    // Detect potential duplicate individuals (same lastName + matching first 3 chars of firstName, excluding verified non-duplicate pairs)
     const byLast = new Map();
     for (const ind of allIndividuals) {
       const ln = normStr(ind.lastName);
@@ -549,22 +585,29 @@ router.get('/audit', async (req, res) => {
     }
 
     const duplicatePairs = [];
+    let totalDuplicatePairs = 0;
     for (const group of byLast.values()) {
       if (group.length < 2) continue;
       for (let i = 0; i < group.length; i++) {
         for (let j = i + 1; j < group.length; j++) {
           const a = group[i];
           const b = group[j];
+          const pairKey = makeDuplicatePairKey(a.id, b.id);
+          if (pairKey && dismissedPairKeys.has(pairKey)) continue;
           const fnA = normStr(a.firstName);
           const fnB = normStr(b.firstName);
-          if (fnA && fnB && (fnA === fnB || (fnA.length >= 3 && fnB.startsWith(fnA.slice(0, 3))))) {
-            duplicatePairs.push({ a, b });
-            if (duplicatePairs.length >= 50) break;
+          if (
+            fnA &&
+            fnB &&
+            (fnA === fnB || (fnA.length >= 3 && fnB.length >= 3 && fnA.slice(0, 3) === fnB.slice(0, 3)))
+          ) {
+            totalDuplicatePairs++;
+            if (duplicatePairs.length < 100) {
+              duplicatePairs.push({ a, b, pairKey });
+            }
           }
         }
-        if (duplicatePairs.length >= 50) break;
       }
-      if (duplicatePairs.length >= 50) break;
     }
 
     const [
@@ -597,7 +640,8 @@ router.get('/audit', async (req, res) => {
         missingState: missingStateCount,
         missingFactors: missingFactorsCount,
         unlinkedMediaItems: unlinkedMediaItemsCount,
-        potentialDuplicates: duplicatePairs.length,
+        potentialDuplicates: totalDuplicatePairs,
+        dismissedDuplicates: (dismissedPairRows || []).length,
         nreOnly: nreOnlyCount,
         unpublished: unpublishedCount,
         untoldStories: untoldStoriesCount,
@@ -609,6 +653,7 @@ router.get('/audit', async (req, res) => {
         missingFactors,
         unlinkedMediaItems,
         duplicatePairs,
+        dismissedDuplicatePairs: (dismissedPairRows || []).slice(0, 100),
       },
     });
   } catch (error) {
@@ -778,6 +823,20 @@ router.post('/merge-individuals', async (req, res) => {
       await tx.individual.delete({ where: { id: mergeId } });
     });
 
+    // Clean up any dismissed duplicate-pair entries referencing the deleted mergeId
+    try {
+      await ensureDismissedPairsTable();
+      await prisma.$executeRawUnsafe(
+        `DELETE FROM "dismissed_discoveries"
+         WHERE "mediaType" = 'DUPLICATE_PAIR'
+           AND ("externalId" LIKE $1 OR "externalId" LIKE $2)`,
+        `${mergeId}:%`,
+        `%:${mergeId}`
+      );
+    } catch (cleanupErr) {
+      console.warn('Dismissed pair cleanup skipped:', cleanupErr.message);
+    }
+
     res.json({
       message: `Merged Individual #${mergeId} into #${keepId} (${linksToMove.length} source link(s) transferred).`,
       keepId,
@@ -787,6 +846,53 @@ router.post('/merge-individuals', async (req, res) => {
   } catch (error) {
     console.error('Merge individuals error:', error);
     res.status(500).json({ message: 'Failed to merge individuals.', error: error.message });
+  }
+});
+
+// Mark two Individuals as verified NOT duplicates so they are permanently excluded from duplicate alerts
+router.post('/dismiss-duplicate-pair', async (req, res) => {
+  const pairKey = makeDuplicatePairKey(req.body?.idA, req.body?.idB);
+  if (!pairKey) {
+    return res.status(400).json({ message: 'Two distinct valid Individual IDs (idA and idB) are required.' });
+  }
+  const label = req.body?.label ? String(req.body.label).trim().slice(0, 300) : `Pair ${pairKey}`;
+  try {
+    await ensureDismissedPairsTable();
+    await prisma.$executeRawUnsafe(
+      `INSERT INTO "dismissed_discoveries" ("mediaType", "externalId", "title")
+       VALUES ('DUPLICATE_PAIR', $1, $2)
+       ON CONFLICT ("mediaType", "externalId")
+       DO UPDATE SET "title" = COALESCE(EXCLUDED."title", "dismissed_discoveries"."title")`,
+      pairKey,
+      label
+    );
+    res.json({
+      dismissed: true,
+      pairKey,
+      message: `Marked ${label} as distinct individuals (will no longer be flagged as duplicates).`,
+    });
+  } catch (error) {
+    console.error('Dismiss duplicate pair error:', error);
+    res.status(500).json({ message: 'Failed to dismiss duplicate pair.', error: error.message });
+  }
+});
+
+// Restore a previously dismissed non-duplicate pair back into audit checks
+router.delete('/dismiss-duplicate-pair/:id', async (req, res) => {
+  const rowId = parseInt(req.params.id, 10);
+  if (!Number.isInteger(rowId) || rowId <= 0) {
+    return res.status(400).json({ message: 'Valid dismissed pair ID is required.' });
+  }
+  try {
+    await ensureDismissedPairsTable();
+    await prisma.$executeRawUnsafe(
+      `DELETE FROM "dismissed_discoveries" WHERE "id" = $1 AND "mediaType" = 'DUPLICATE_PAIR'`,
+      rowId
+    );
+    res.json({ restored: true, id: rowId });
+  } catch (error) {
+    console.error('Restore duplicate pair error:', error);
+    res.status(500).json({ message: 'Failed to restore dismissed pair.', error: error.message });
   }
 });
 
