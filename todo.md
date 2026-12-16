@@ -75,6 +75,15 @@
 - [ ] **360° Case Dossier Spotlight (`FeaturedStory.jsx` & `ExploreGrid.jsx`)**: Showcase a complete person-centered dossier preview on the homepage (case facts, status/claim strength, contributing factors, advocacy org, latest legal update, and connected books/films/podcast transcripts) alongside a dual *"Stories Yet to Be Told"* + *"Submit a Case or Update"* callout.
 - [ ] **Automated Active Case Watchlist**: Add scheduled weekly news polling specifically for `CONVICTED` / pending-claim individuals in the database so rulings and hearing updates are never missed.
 
+### Phase 5: Ecosystem Partnerships (*The Marshall Project*) & AI-for-Good Grant Strategy
+- [ ] **Deep-Dive Research on *The Marshall Project* Synergy**:
+  - [ ] Audit *The Marshall Project*'s ***The Record*** tags (*Wrongful Convictions*, *Exonerations*, *Prosecutorial Misconduct*, *False Confessions*, *Compensation*), open datasets/Observable notebooks, and local newsroom toolkits (*Investigate This!* / *Testify*) for feed/backfill integration into IA.
+  - [ ] Document and package IA's reciprocal value for *The Marshall Project* and investigative reporters (relational `Individual` ↔ `InvolvedPerson` official/witness cross-case graph, searchable verbatim podcast/interview transcripts, *"Stories Yet to Be Told"* lead index, and read-only Researcher API) ahead of partnership outreach.
+- [ ] **Nonprofit Infrastructure, Cloud Credits & AI-for-Good Grant Pipeline**:
+  - [ ] Establish **501(c)(3) status or fiscal sponsorship** to unlock tax-deductible grants and nonprofit cloud/API programs.
+  - [ ] Apply for **in-kind AI & cloud credits** (*Google for Nonprofits / Google Cloud*, *Anthropic*, *OpenAI*, *Microsoft/AWS*, *GitHub for Nonprofits*) to remove Free Tier daily API quota caps on multi-series transcription and daily news triage.
+  - [ ] Research eligibility, cycles, and LOI requirements — and prepare a 2-page grant brief highlighting IA's open-data + human-verified AI workflow — for **Patrick J. McGovern Foundation** (*Data as a Public Good* / *AI & Society*), **Google.org** (*AI for Social Good*), **Fast Forward** (tech nonprofit accelerator), **Mozilla Foundation**, **Knight Foundation**, and **Arnold Ventures**.
+
 ---
 
 ## Priority 4: Ongoing Research & Content Expansion (Via `/admin`)
@@ -144,4 +153,4 @@
 - [ ] **Public / Researcher API**: Documented read-only API endpoints for journalists, clinics, and academic researchers.
 - [ ] **Community Outreach & Digest**:
   - [ ] Weekly email / newsletter digest powered by the curated Case Updates Hub.
-  - [ ] Direct partner outreach to state and international Innocence Network organizations.
+  - [ ] Direct partner outreach to state and international Innocence Network organizations and investigative newsrooms (building on Phase 5 *Marshall Project* research).

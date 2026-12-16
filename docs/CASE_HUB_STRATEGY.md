@@ -155,7 +155,48 @@ Pair the existing **Stories Yet to Be Told** banner (inviting journalists, podca
 
 ---
 
-## 5. Phased Implementation Roadmap
+## 5. Pillar 4: Ecosystem Synergy (*The Marshall Project*) & AI-for-Good Grant Strategy
+
+### A. Two-Way Research & Collaboration with *The Marshall Project*
+
+*The Marshall Project* is already one of IA's 6 initial RSS feeds (`recent.rss`), and deeper alignment offers clear mutual value because our data models are complementary rather than overlapping:
+
+1. **Where *The Marshall Project* Can Strengthen IA:**
+   - ***The Record* (`themarshallproject.org/records`):** Beyond their original investigations, *The Record* curates external local criminal-justice journalism across thousands of topic tags (including *Wrongful Convictions*, *Exonerations*, *Prosecutorial Misconduct*, *False Confessions*, *Forensic Science*, and *Compensation Laws*). Auditing how *The Record* categorizes and surfaces local reporting — and checking whether topic-specific feeds or archives can backfill case links in IA — can accelerate our historical news coverage.
+   - **Open Datasets, Notebooks & *Testify* Methodology:** *The Marshall Project* regularly open-sources court-record methodologies, Observable notebooks, and *Investigate This!* reporting toolkits (such as tracking court outcomes and official patterns across local newsrooms in Cleveland, Jackson, and St. Louis) that can inform IA's systemic-factor and jurisdiction analytics.
+
+2. **Where IA Can Be Valuable to *The Marshall Project* (and Partner Newsrooms):**
+   - **Structured Relational Case Dossiers (vs. Topic Link Lists):** *The Record* indexes articles by topic tag chronologically, whereas IA links **Person (`Individual`) ↔ Officials/Witnesses (`InvolvedPerson`: detectives, prosecutors, judges, informants) ↔ `Organization` ↔ 16 Standardized `ContributingFactor` Codes ↔ Active Legal Status**. Reporters investigating a jurisdiction, forensic method, or recurring official can immediately see connected cases across decades.
+   - **Searchable Full-Text Verbatim Podcast & Audio Transcripts:** IA transcribes and structures hundreds of hours of long-form interviews with exonerees, incarcerated claimants, and defense attorneys — primary first-person quotes and case leads that are largely invisible to standard text search engines.
+   - ***"Stories Yet to Be Told"* & Read-Only Researcher API:** IA maintains a ready-made index of thousands of wrongfully convicted individuals with zero major media coverage, plus active state-level claims, serving as an open story-discovery tool for investigative desks and local partner newsrooms.
+
+### B. AI-for-Good Foundations, In-Kind Cloud Credits & Grant Strategy
+
+IA's combination of **open-source MIT software + "Data as a Public Good" + transparent, human-verified (`UNVERIFIED` → `VERIFIED`) AI pipelines for criminal justice** aligns directly with major philanthropic priorities.
+
+#### Tier 1: In-Kind Nonprofit Cloud & AI API Credits (Fastest Path to Remove Quota Caps)
+*Requires 501(c)(3) determination or a 501(c)(3) fiscal sponsor (e.g., Open Collective Foundation alternatives, Tides, Players Philanthropy Fund, or civic-tech fiscal sponsors).*
+- **Google for Nonprofits & Google Cloud Nonprofit Credits / Google.org AI Opportunity:** Unlocks Paid-Tier Gemini API / Vertex AI capacity on grant credits so IA can scale multi-series podcast audio transcription and daily grounded news triage without Free Tier daily request caps.
+- **Anthropic, OpenAI, Microsoft Azure & AWS Nonprofit Credit Programs** + **GitHub for Nonprofits**.
+
+#### Tier 2: AI-for-Good & Public-Interest Data Foundations
+- **Patrick J. McGovern Foundation (*Data as a Public Good* & *AI & Society*):** Explicitly funds nonprofits building open-data infrastructure and ethical AI tools that expose systemic criminal-justice inequities.
+- **Google.org (*AI for Social Good* / *Generative AI Accelerator*):** Multi-year funding + pro-bono engineering fellowships for nonprofits applying generative AI with rigorous human-in-the-loop safeguards.
+- **Fast Forward (Tech Nonprofit Accelerator & Grantmaker):** Dedicated specifically to early-stage 501(c)(3) tech nonprofits building open software products for social and justice impact.
+- **Mozilla Foundation (*Data Futures Lab* / Trustworthy Public-Interest AI):** Supports transparent, community-accountable datasets and open AI tooling.
+
+#### Tier 3: Journalism, Open Civic Data & Criminal-Justice Reform Funders
+- **Knight Foundation:** Funds open civic data and tools that empower local accountability journalism and newsroom collaborations.
+- **Arnold Ventures & MacArthur Foundation:** Fund rigorous, evidence-based criminal-justice data infrastructure and systemic reform research.
+
+#### Grant-Readiness Checklist
+1. **Legal / Fiscal Vehicle:** Confirm 501(c)(3) incorporation timeline or onboard with an aligned fiscal sponsor so IA can immediately accept tax-deductible grants and nonprofit cloud/API credits.
+2. **Published Impact & Audit Scorecard:** Surface live public metrics (total verified case dossiers, active claims tracked, hours of searchable transcripts, state/international feeds monitored, and % human-verified records).
+3. **Documented Responsible-AI & Provenance Charter:** Package IA's existing 4-stage curation model ([DATA_WORKFLOW.md](../DATA_WORKFLOW.md)) and mandatory human review ([mission_statement.md](../mission_statement.md)) into a concise 2-page grant brief / pitch deck.
+
+---
+
+## 6. Phased Implementation Roadmap
 
 To deliver this transformation smoothly on top of the existing database rebuild:
 

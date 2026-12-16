@@ -40,6 +40,7 @@ Existing wrongful-conviction resources are indispensable, yet intentionally scop
 
 4. **Resource Networking & Community Participation**
    - Map innocence organizations, university clinics, post-exoneration support groups, and policy reform initiatives by state and country so visitors can connect cases directly to the organizations doing the work.
+   - Equip investigative newsrooms (such as *The Marshall Project* and local courthouse desks), law clinics, and researchers with open, cross-referenced relational case data, searchable verbatim interview transcripts, and *"Stories Yet to Be Told"* leads.
    - Provide an open, moderated **Public Submission & Case-Tip Portal** where defense attorneys, innocence clinics, families, journalists, and researchers can submit court updates, missing cases, media links, and profile corrections.
 
 ---
