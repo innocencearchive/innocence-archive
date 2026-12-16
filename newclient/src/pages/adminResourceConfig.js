@@ -103,7 +103,14 @@ export const ADMIN_RESOURCES = {
       { key: 'workType', label: 'Type', render: (r) => r.workType },
       { key: 'creatorName', label: 'Creator', render: (r) => r.creatorName || '—' },
       { key: 'year', label: 'Year', render: (r) => r.publicationOrReleaseYear || '—' },
-      { key: 'items', label: 'Items', render: (r) => r._count?.items ?? '—' },
+      {
+        key: 'items',
+        label: 'Cases / Episodes',
+        render: (r) =>
+          ['BOOK', 'FILM', 'DOCUMENTARY'].includes(r.workType)
+            ? `${r.individualIds?.length || 0} case(s)`
+            : `${r._count?.items ?? 0} ep(s)`,
+      },
     ],
     fields: [
       { name: 'title', label: 'Title', type: 'text', required: true },
@@ -137,14 +144,52 @@ export const ADMIN_RESOURCES = {
       { name: 'externalId', label: 'External ID (TMDB / ISBN)', type: 'text' },
       { name: 'imagePath', label: 'Image Path', type: 'text' },
       { name: 'sourcingCredit', label: 'Sourcing Credit', type: 'text' },
+      {
+        name: 'individualIds',
+        label: 'Featured Individuals (Linked Cases)',
+        type: 'multiselect',
+        lookupKey: 'individuals',
+        optionLabel: (o) => {
+          const name = [o.firstName, o.lastName].filter(Boolean).join(' ') || `Individual #${o.id}`;
+          const meta = [];
+          if (o.caseLocationState) meta.push(o.caseLocationState);
+          if (o.convictionYear || o.exonerationOrReleaseYear) {
+            meta.push(`${o.convictionYear || '?'}→${o.exonerationOrReleaseYear || '?'}`);
+          }
+          if (o.crimeCategory?.name) meta.push(o.crimeCategory.name);
+          if (o.nreOnly || o.isPublished === false) meta.push('NRE-only');
+          return `#${o.id} ${name}${meta.length ? ` — ${meta.join(' · ')}` : ''}`;
+        },
+      },
+      {
+        name: 'contributingFactorIds',
+        label: 'Contributing Factors',
+        type: 'multiselect',
+        lookupKey: 'contributingfactors',
+        optionLabel: (o) => o.name,
+      },
+      {
+        name: 'organizationIds',
+        label: 'Organizations Mentioned',
+        type: 'multiselect',
+        lookupKey: 'organizations',
+        optionLabel: (o) => o.name,
+      },
+      {
+        name: 'involvedPersonIds',
+        label: 'Other Involved Persons',
+        type: 'multiselect',
+        lookupKey: 'involvedpersons',
+        optionLabel: (o) => `${o.firstName || ''} ${o.lastName || ''}`.trim() + (o.role ? ` (${o.role})` : ''),
+      },
       ...VERIFICATION_FIELDS,
     ],
   },
 
   mediaitems: {
     key: 'mediaitems',
-    title: 'Media Items (Episodes, Chapters, Articles)',
-    singular: 'Media Item',
+    title: 'Episodes, Chapters & Sub-Items',
+    singular: 'Episode / Sub-Item',
     endpoint: '/admin/mediaitems',
     verifiable: true,
     searchable: true,
@@ -167,9 +212,6 @@ export const ADMIN_RESOURCES = {
         options: [
           'PODCAST_EPISODE',
           'TV_EPISODE',
-          'BOOK_CONTENT',
-          'FILM_CONTENT',
-          'DOCUMENTARY_CONTENT',
           'BOOK_CHAPTER',
           'ARTICLE',
           'ACADEMIC_PAPER',
@@ -205,6 +247,13 @@ export const ADMIN_RESOURCES = {
       },
       { name: 'contributingFactorIds', label: 'Contributing Factors Mentioned', type: 'multiselect', lookupKey: 'contributingfactors', optionLabel: (o) => o.name },
       { name: 'organizationIds', label: 'Organizations Mentioned', type: 'multiselect', lookupKey: 'organizations', optionLabel: (o) => o.name },
+      {
+        name: 'involvedPersonIds',
+        label: 'Other Involved Persons Mentioned',
+        type: 'multiselect',
+        lookupKey: 'involvedpersons',
+        optionLabel: (o) => `${o.firstName || ''} ${o.lastName || ''}`.trim() + (o.role ? ` (${o.role})` : ''),
+      },
       ...VERIFICATION_FIELDS,
     ],
   },

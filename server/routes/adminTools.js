@@ -75,7 +75,12 @@ router.get('/validation-queue', async (req, res) => {
     indWhere.OR = orClauses;
   }
 
-  const mediaItemWhere = { ...baseWhere };
+  const SHADOW_CONTENT_TYPES = ['BOOK_CONTENT', 'FILM_CONTENT', 'DOCUMENTARY_CONTENT'];
+
+  const mediaItemWhere = {
+    ...baseWhere,
+    itemMediaType: { notIn: SHADOW_CONTENT_TYPES },
+  };
   if (search) {
     const orClauses = [
       { itemTitle: { contains: search, mode: 'insensitive' } },
@@ -108,6 +113,20 @@ router.get('/validation-queue', async (req, res) => {
       { summaryNotes: { contains: search, mode: 'insensitive' } },
       { ingestionSource: { contains: search, mode: 'insensitive' } },
       { importBatchId: { contains: search, mode: 'insensitive' } },
+      {
+        items: {
+          some: {
+            individualsFeatured: {
+              some: {
+                OR: [
+                  { firstName: { contains: search, mode: 'insensitive' } },
+                  { lastName: { contains: search, mode: 'insensitive' } },
+                ],
+              },
+            },
+          },
+        },
+      },
     ];
     if (numericId) orClauses.push({ id: numericId });
     mediaWorkWhere.OR = orClauses;
@@ -886,18 +905,64 @@ router.get('/record/:resource/:id', async (req, res) => {
         where: { id },
         include: {
           items: {
-            select: { id: true, itemTitle: true, itemNumber: true, itemMediaType: true, releaseDate: true },
+            select: {
+              id: true,
+              itemTitle: true,
+              itemNumber: true,
+              itemMediaType: true,
+              releaseDate: true,
+              summaryNotes: true,
+              focusOrTheme: true,
+              individualsFeatured: { select: { id: true, firstName: true, lastName: true } },
+              contributingFactorsMentioned: { select: { id: true, code: true, name: true } },
+              organizationsMentioned: { select: { id: true, name: true } },
+              involvedPersonsMentioned: { select: { id: true, firstName: true, lastName: true, role: true } },
+            },
             orderBy: { id: 'asc' },
-            take: 30,
+            take: 60,
           },
           streamingProviders: true,
           bookPurchaseDetails: true,
         },
       });
       if (!record) return res.status(404).json({ message: 'Media Work not found.' });
+
+      const indMap = new Map();
+      const factorMap = new Map();
+      const orgMap = new Map();
+      const personMap = new Map();
+      let shadowItem = null;
+      for (const it of record.items || []) {
+        if (!shadowItem && ['BOOK_CONTENT', 'FILM_CONTENT', 'DOCUMENTARY_CONTENT'].includes(it.itemMediaType)) {
+          shadowItem = it;
+        }
+        for (const ind of it.individualsFeatured || []) {
+          if (ind?.id && !indMap.has(ind.id)) indMap.set(ind.id, ind);
+        }
+        for (const fac of it.contributingFactorsMentioned || []) {
+          if (fac?.id && !factorMap.has(fac.id)) factorMap.set(fac.id, fac);
+        }
+        for (const org of it.organizationsMentioned || []) {
+          if (org?.id && !orgMap.has(org.id)) orgMap.set(org.id, org);
+        }
+        for (const p of it.involvedPersonsMentioned || []) {
+          if (p?.id && !personMap.has(p.id)) personMap.set(p.id, p);
+        }
+      }
+
       return res.json({
         ...record,
         subtitle: record.bookPurchaseDetails?.subtitle || '',
+        summaryNotes: record.summaryNotes || shadowItem?.summaryNotes || null,
+        focusOrTheme: record.focusOrTheme || shadowItem?.focusOrTheme || null,
+        individualsFeatured: Array.from(indMap.values()),
+        contributingFactorsMentioned: Array.from(factorMap.values()),
+        organizationsMentioned: Array.from(orgMap.values()),
+        involvedPersonsMentioned: Array.from(personMap.values()),
+        individualIds: Array.from(indMap.keys()),
+        contributingFactorIds: Array.from(factorMap.keys()),
+        organizationIds: Array.from(orgMap.keys()),
+        involvedPersonIds: Array.from(personMap.keys()),
       });
     }
 

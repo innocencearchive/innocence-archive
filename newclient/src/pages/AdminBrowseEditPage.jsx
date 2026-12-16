@@ -27,8 +27,8 @@ import AdminRecordInspectorModal from '../components/AdminRecordInspectorModal';
 
 const TABS = [
   { key: 'individuals', label: 'Individuals', icon: Users },
-  { key: 'mediaworks', label: 'Media Works', icon: BookOpen },
-  { key: 'mediaitems', label: 'Media Items / Episodes', icon: Mic },
+  { key: 'mediaworks', label: 'Books, Films & Series', icon: BookOpen },
+  { key: 'mediaitems', label: 'Episodes & Chapters', icon: Mic },
   { key: 'organizations', label: 'Organizations', icon: Building2 },
   { key: 'involvedpersons', label: 'Involved Persons', icon: UserCheck },
 ];

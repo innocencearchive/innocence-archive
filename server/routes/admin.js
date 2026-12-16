@@ -12,7 +12,8 @@ router.use((req, res, next) => {
   if (
     (req.path === '/podcast-ingest' ||
       req.path === '/podcast-ingest/processed' ||
-      req.path === '/books/split-subtitles') &&
+      req.path === '/books/split-subtitles' ||
+      req.path === '/mediaitems/clean-shadow-titles') &&
     ingestKey &&
     req.headers['x-ingest-key'] === ingestKey
   ) {
@@ -53,6 +54,127 @@ function resolveContributingFactorCode(raw) {
   const upper = val.toUpperCase();
   if (CONTRIBUTING_FACTOR_LABELS[upper]) return upper;
   return CONTRIBUTING_FACTOR_NAME_TO_CODE[val.toLowerCase()] || null;
+}
+
+const SHADOW_CONTENT_ITEM_TYPES = ['BOOK_CONTENT', 'FILM_CONTENT', 'DOCUMENTARY_CONTENT'];
+const STANDALONE_WORK_TYPES = new Set(['BOOK', 'FILM', 'DOCUMENTARY']);
+
+function stripShadowTitlePrefix(rawTitle, fallbackTitle = '') {
+  const cleaned = String(rawTitle || '')
+    .trim()
+    .replace(/^(?:book|film|documentary)\s+content\s*:\s*/i, '')
+    .replace(/\s+\((?:BOOK|FILM|DOCUMENTARY)\)$/i, '')
+    .trim();
+  return cleaned || String(fallbackTitle || '').trim();
+}
+
+function shapeMediaWorkWithItemRelations(work) {
+  const indMap = new Map();
+  const factorMap = new Map();
+  const orgMap = new Map();
+  const personMap = new Map();
+  let shadowItem = null;
+
+  for (const item of work.items || []) {
+    if (!shadowItem && SHADOW_CONTENT_ITEM_TYPES.includes(item.itemMediaType)) {
+      shadowItem = item;
+    }
+    for (const ind of item.individualsFeatured || []) {
+      if (ind?.id && !indMap.has(ind.id)) indMap.set(ind.id, ind);
+    }
+    for (const fac of item.contributingFactorsMentioned || []) {
+      if (fac?.id && !factorMap.has(fac.id)) factorMap.set(fac.id, fac);
+    }
+    for (const org of item.organizationsMentioned || []) {
+      if (org?.id && !orgMap.has(org.id)) orgMap.set(org.id, org);
+    }
+    for (const p of item.involvedPersonsMentioned || []) {
+      if (p?.id && !personMap.has(p.id)) personMap.set(p.id, p);
+    }
+  }
+  if (!shadowItem && STANDALONE_WORK_TYPES.has(work.workType) && work.items?.length) {
+    shadowItem = work.items[0];
+  }
+
+  return {
+    ...work,
+    subtitle: work.bookPurchaseDetails?.subtitle || '',
+    summaryNotes: work.summaryNotes || shadowItem?.summaryNotes || null,
+    focusOrTheme: work.focusOrTheme || shadowItem?.focusOrTheme || null,
+    linkedIndividuals: Array.from(indMap.values()),
+    individualsFeatured: Array.from(indMap.values()),
+    contributingFactorsMentioned: Array.from(factorMap.values()),
+    organizationsMentioned: Array.from(orgMap.values()),
+    involvedPersonsMentioned: Array.from(personMap.values()),
+    individualIds: Array.from(indMap.keys()),
+    contributingFactorIds: Array.from(factorMap.keys()),
+    organizationIds: Array.from(orgMap.keys()),
+    involvedPersonIds: Array.from(personMap.keys()),
+  };
+}
+
+async function normalizeShadowContentItems(db = prisma) {
+  const shadowItems = await db.mediaItem.findMany({
+    where: { itemMediaType: { in: SHADOW_CONTENT_ITEM_TYPES } },
+    include: {
+      work: {
+        select: {
+          id: true,
+          title: true,
+          workType: true,
+          summaryNotes: true,
+          focusOrTheme: true,
+          verificationStatus: true,
+          verifiedAt: true,
+          verifiedById: true,
+        },
+      },
+    },
+  });
+
+  let titlesCleaned = 0;
+  let worksBackfilled = 0;
+  let verificationSynced = 0;
+
+  for (const item of shadowItems) {
+    const cleanTitle = stripShadowTitlePrefix(item.itemTitle, item.work?.title);
+    const itemPatch = {};
+    if (cleanTitle && cleanTitle !== (item.itemTitle || '').trim()) {
+      itemPatch.itemTitle = cleanTitle;
+    }
+    if (item.work?.verificationStatus === 'VERIFIED' && item.verificationStatus !== 'VERIFIED') {
+      itemPatch.verificationStatus = 'VERIFIED';
+      itemPatch.verifiedAt = item.work.verifiedAt || new Date();
+      itemPatch.verifiedById = item.work.verifiedById || null;
+    }
+
+    if (Object.keys(itemPatch).length > 0) {
+      try {
+        await db.mediaItem.update({ where: { id: item.id }, data: itemPatch });
+        if (itemPatch.itemTitle) titlesCleaned++;
+        if (itemPatch.verificationStatus) verificationSynced++;
+      } catch (err) {
+        // Ignore rare unique-constraint collision if duplicate item titles exist under one work
+        console.warn(`Shadow MediaItem #${item.id} cleanup skipped:`, err.message);
+      }
+    }
+
+    if (item.work) {
+      const workPatch = {};
+      if (!item.work.summaryNotes?.trim() && item.summaryNotes?.trim()) {
+        workPatch.summaryNotes = item.summaryNotes;
+      }
+      if (!item.work.focusOrTheme?.trim() && item.focusOrTheme?.trim()) {
+        workPatch.focusOrTheme = item.focusOrTheme;
+      }
+      if (Object.keys(workPatch).length > 0) {
+        await db.mediaWork.update({ where: { id: item.work.id }, data: workPatch });
+        worksBackfilled++;
+      }
+    }
+  }
+
+  return { scanned: shadowItems.length, titlesCleaned, worksBackfilled, verificationSynced };
 }
 
 // --- Shared Helpers ---
@@ -148,8 +270,13 @@ router.get('/stats', async (req, res) => {
       prisma.individual.count(unverifiedFilter),
       prisma.mediaWork.count(),
       prisma.mediaWork.count(unverifiedFilter),
-      prisma.mediaItem.count(),
-      prisma.mediaItem.count(unverifiedFilter),
+    prisma.mediaItem.count({ where: { itemMediaType: { notIn: SHADOW_CONTENT_ITEM_TYPES } } }),
+      prisma.mediaItem.count({
+        where: {
+          verificationStatus: { not: 'VERIFIED' },
+          itemMediaType: { notIn: SHADOW_CONTENT_ITEM_TYPES },
+        },
+      }),
       prisma.organization.count(),
       prisma.organization.count(unverifiedFilter),
       prisma.contributingFactor.count(),
@@ -219,6 +346,16 @@ router.patch('/verify/:resource/:id', async (req, res) => {
       where: { id },
       data: updateData,
     });
+    if (req.params.resource === 'mediaworks' && hasStatusChange && STANDALONE_WORK_TYPES.has(updated.workType)) {
+      await prisma.mediaItem.updateMany({
+        where: { workId: id, itemMediaType: { in: SHADOW_CONTENT_ITEM_TYPES } },
+        data: {
+          verificationStatus: updateData.verificationStatus,
+          verifiedAt: updateData.verifiedAt,
+          verifiedById: updateData.verifiedById,
+        },
+      });
+    }
     res.json(updated);
   } catch (error) {
     handlePrismaError(res, error, req.params.resource);
@@ -386,10 +523,26 @@ router.get('/mediaworks', async (req, res) => {
   try {
     const rows = await prisma.mediaWork.findMany({
       where,
-      include: { _count: { select: { items: true } } },
+      include: {
+        bookPurchaseDetails: { select: { subtitle: true } },
+        items: {
+          orderBy: { id: 'asc' },
+          select: {
+            id: true,
+            itemMediaType: true,
+            summaryNotes: true,
+            focusOrTheme: true,
+            individualsFeatured: { select: { id: true } },
+            contributingFactorsMentioned: { select: { id: true } },
+            organizationsMentioned: { select: { id: true } },
+            involvedPersonsMentioned: { select: { id: true } },
+          },
+        },
+        _count: { select: { items: true } },
+      },
       orderBy: [{ updatedAt: 'desc' }],
     });
-    res.json(rows);
+    res.json(rows.map(shapeMediaWorkWithItemRelations));
   } catch (error) {
     handlePrismaError(res, error, 'MediaWork');
   }
@@ -470,6 +623,15 @@ router.get('/mediaworks/:id', async (req, res) => {
             individualsFeatured: {
               select: { id: true, firstName: true, lastName: true, caseLocationState: true },
             },
+            contributingFactorsMentioned: {
+              select: { id: true, code: true, name: true },
+            },
+            organizationsMentioned: {
+              select: { id: true, name: true, type: true },
+            },
+            involvedPersonsMentioned: {
+              select: { id: true, firstName: true, lastName: true, role: true },
+            },
           },
         },
         _count: { select: { items: true } },
@@ -477,18 +639,7 @@ router.get('/mediaworks/:id', async (req, res) => {
     });
     if (!work) return res.status(404).json({ message: 'MediaWork not found.' });
 
-    // Deduplicate linked individuals across items (for books/films/docs, usually the primary item)
-    const indMap = new Map();
-    for (const item of work.items || []) {
-      for (const ind of item.individualsFeatured || []) {
-        if (!indMap.has(ind.id)) indMap.set(ind.id, ind);
-      }
-    }
-    res.json({
-      ...work,
-      subtitle: work.bookPurchaseDetails?.subtitle || '',
-      linkedIndividuals: Array.from(indMap.values()),
-    });
+    res.json(shapeMediaWorkWithItemRelations(work));
   } catch (error) {
     handlePrismaError(res, error, 'MediaWork');
   }
@@ -525,29 +676,45 @@ router.post('/mediaworks', async (req, res) => {
       req.body.streamingProviders || req.body.streaming_providers
     );
     const bpdData = buildBookPurchaseData(req.body.bookPurchaseDetails);
+    const hasFlatSubtitle = !bpdData && req.body.subtitle && String(req.body.subtitle).trim();
     const indIds = Array.isArray(req.body.individualIds)
       ? [...new Set(req.body.individualIds.map((n) => parseInt(n, 10)).filter((n) => !Number.isNaN(n)))]
       : [];
+    const factorRel = relationConnect(req.body.contributingFactorIds);
+    const orgRel = relationConnect(req.body.organizationIds);
+    const personRel = relationConnect(req.body.involvedPersonIds);
+    const shouldCreateShadowItem =
+      indIds.length > 0 ||
+      Boolean(factorRel || orgRel || personRel) ||
+      ['BOOK', 'FILM', 'DOCUMENTARY', 'DOCUSERIES'].includes(req.body.workType);
 
     const created = await prisma.mediaWork.create({
       data: {
         ...buildMediaWorkData(req.body, req.user?.userId),
         ...(providers.length > 0 ? { streamingProviders: { create: providers } } : {}),
-        ...(bpdData ? { bookPurchaseDetails: { create: bpdData } } : {}),
-        // Create a primary MediaItem automatically if individualIds were linked (or for standalone books/films)
-        ...(indIds.length > 0 || ['BOOK', 'FILM', 'DOCUMENTARY', 'DOCUSERIES'].includes(req.body.workType)
+        ...(bpdData
+          ? { bookPurchaseDetails: { create: bpdData } }
+          : hasFlatSubtitle
+            ? { bookPurchaseDetails: { create: { subtitle: String(req.body.subtitle).trim() } } }
+            : {}),
+        // Create a clean shadow MediaItem automatically for standalone books/films or whenever relations are linked
+        ...(shouldCreateShadowItem
           ? {
               items: {
                 create: {
                   itemTitle: req.body.title.trim(),
                   itemMediaType: defaultItemTypeForWork(req.body.workType),
+                  focusOrTheme: req.body.focusOrTheme || null,
                   summaryNotes: req.body.summaryNotes || null,
-                  aiGenerated: false,
+                  aiGenerated: req.body.aiGenerated !== undefined ? Boolean(req.body.aiGenerated) : false,
                   verificationStatus: req.body.verificationStatus || 'UNVERIFIED',
                   ingestionSource: req.body.ingestionSource || 'admin_ingest',
                   ...(indIds.length > 0
                     ? { individualsFeatured: { connect: indIds.map((id) => ({ id })) } }
                     : {}),
+                  ...(factorRel ? { contributingFactorsMentioned: factorRel } : {}),
+                  ...(orgRel ? { organizationsMentioned: orgRel } : {}),
+                  ...(personRel ? { involvedPersonsMentioned: personRel } : {}),
                 },
               },
             }
@@ -586,6 +753,10 @@ router.put('/mediaworks/:id', async (req, res) => {
     const indIds = hasIndIds
       ? [...new Set(req.body.individualIds.map((n) => parseInt(n, 10)).filter((n) => !Number.isNaN(n)))]
       : null;
+    const hasFactorIds = Array.isArray(req.body.contributingFactorIds);
+    const hasOrgIds = Array.isArray(req.body.organizationIds);
+    const hasPersonIds = Array.isArray(req.body.involvedPersonIds);
+    const hasAnyRelationUpdate = hasIndIds || hasFactorIds || hasOrgIds || hasPersonIds;
 
     const updated = await prisma.mediaWork.update({
       where: { id },
@@ -619,39 +790,73 @@ router.put('/mediaworks/:id', async (req, res) => {
       include: {
         streamingProviders: true,
         bookPurchaseDetails: true,
-        items: { orderBy: { id: 'asc' }, select: { id: true, itemTitle: true } },
+        items: { orderBy: { id: 'asc' }, select: { id: true, itemTitle: true, itemMediaType: true } },
       },
     });
 
-    if (hasIndIds) {
-      // Find primary MediaItem (matching work title or first item); create one if none exists and links were provided
+    const isStandalone = STANDALONE_WORK_TYPES.has(updated.workType);
+    if (isStandalone || hasAnyRelationUpdate) {
       const primaryItem =
-        updated.items.find((it) => it.itemTitle?.trim().toLowerCase() === updated.title.trim().toLowerCase()) ||
-        (updated.workType !== 'PODCAST_SERIES' ? updated.items[0] : null);
+        updated.items.find((it) => SHADOW_CONTENT_ITEM_TYPES.includes(it.itemMediaType)) ||
+        updated.items.find((it) => stripShadowTitlePrefix(it.itemTitle).toLowerCase() === updated.title.trim().toLowerCase()) ||
+        (updated.workType !== 'PODCAST_SERIES' && updated.workType !== 'TV_SERIES' ? updated.items[0] : null);
+
+      const shadowSyncFields = isStandalone
+        ? {
+            itemTitle: updated.title.trim(),
+            summaryNotes: updated.summaryNotes || null,
+            focusOrTheme: updated.focusOrTheme || null,
+            verificationStatus: updated.verificationStatus,
+            verifiedAt: updated.verifiedAt,
+            verifiedById: updated.verifiedById,
+          }
+        : {};
+
+      const relationUpdateFields = {
+        ...(hasIndIds ? { individualsFeatured: { set: indIds.map((indId) => ({ id: indId })) } } : {}),
+        ...(hasFactorIds ? { contributingFactorsMentioned: relationSet(req.body.contributingFactorIds) } : {}),
+        ...(hasOrgIds ? { organizationsMentioned: relationSet(req.body.organizationIds) } : {}),
+        ...(hasPersonIds ? { involvedPersonsMentioned: relationSet(req.body.involvedPersonIds) } : {}),
+      };
 
       if (primaryItem) {
         await prisma.mediaItem.update({
           where: { id: primaryItem.id },
           data: {
-            individualsFeatured: { set: indIds.map((indId) => ({ id: indId })) },
+            ...shadowSyncFields,
+            ...relationUpdateFields,
           },
         });
-      } else if (indIds.length > 0) {
+      } else if (
+        isStandalone ||
+        (indIds && indIds.length > 0) ||
+        (hasFactorIds && req.body.contributingFactorIds.length > 0) ||
+        (hasOrgIds && req.body.organizationIds.length > 0) ||
+        (hasPersonIds && req.body.involvedPersonIds.length > 0)
+      ) {
         await prisma.mediaItem.create({
           data: {
             workId: updated.id,
-            itemTitle: updated.title,
+            itemTitle: updated.title.trim(),
             itemMediaType: defaultItemTypeForWork(updated.workType),
+            focusOrTheme: updated.focusOrTheme || null,
             summaryNotes: updated.summaryNotes || null,
-            aiGenerated: false,
+            aiGenerated: updated.aiGenerated,
             verificationStatus: updated.verificationStatus || 'VERIFIED',
+            verifiedAt: updated.verifiedAt,
+            verifiedById: updated.verifiedById,
             ingestionSource: 'admin_edit_link',
-            individualsFeatured: { connect: indIds.map((indId) => ({ id: indId })) },
+            ...(indIds && indIds.length > 0
+              ? { individualsFeatured: { connect: indIds.map((indId) => ({ id: indId })) } }
+              : {}),
+            ...(hasFactorIds ? { contributingFactorsMentioned: relationConnect(req.body.contributingFactorIds) } : {}),
+            ...(hasOrgIds ? { organizationsMentioned: relationConnect(req.body.organizationIds) } : {}),
+            ...(hasPersonIds ? { involvedPersonsMentioned: relationConnect(req.body.involvedPersonIds) } : {}),
           },
         });
       }
 
-      if (indIds.length > 0) {
+      if (indIds && indIds.length > 0) {
         await prisma.individual.updateMany({
           where: { id: { in: indIds }, nreOnly: true },
           data: { nreOnly: false, isPublished: true },
@@ -727,12 +932,23 @@ router.delete('/mediaworks/:id', async (req, res) => {
 
 // --- MediaItems ---
 
+router.post('/mediaitems/clean-shadow-titles', async (req, res) => {
+  try {
+    const summary = await normalizeShadowContentItems(prisma);
+    res.json(summary);
+  } catch (error) {
+    handlePrismaError(res, error, 'MediaItem');
+  }
+});
+
 router.get('/mediaitems', async (req, res) => {
-  const { search, workId, unverifiedOnly } = req.query;
+  const { search, workId, unverifiedOnly, includeShadowContent } = req.query;
   const where = {};
   if (workId) {
     const wId = parseId(workId);
     if (wId) where.workId = wId;
+  } else if (includeShadowContent !== 'true') {
+    where.itemMediaType = { notIn: SHADOW_CONTENT_ITEM_TYPES };
   }
   if (unverifiedOnly === 'true') where.verificationStatus = { not: 'VERIFIED' };
   if (search && search.trim()) {
@@ -750,6 +966,7 @@ router.get('/mediaitems', async (req, res) => {
         individualsFeatured: { select: { id: true } },
         organizationsMentioned: { select: { id: true } },
         contributingFactorsMentioned: { select: { id: true } },
+        involvedPersonsMentioned: { select: { id: true } },
       },
       orderBy: [{ updatedAt: 'desc' }],
     });
@@ -758,6 +975,7 @@ router.get('/mediaitems', async (req, res) => {
       individualIds: r.individualsFeatured.map((i) => i.id),
       organizationIds: r.organizationsMentioned.map((o) => o.id),
       contributingFactorIds: r.contributingFactorsMentioned.map((f) => f.id),
+      involvedPersonIds: r.involvedPersonsMentioned.map((p) => p.id),
     }));
     res.json(shaped);
   } catch (error) {
@@ -1673,4 +1891,5 @@ router.post('/podcast-ingest', async (req, res) => {
   }
 });
 
+router.normalizeShadowContentItems = normalizeShadowContentItems;
 module.exports = router;

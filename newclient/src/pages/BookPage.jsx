@@ -288,11 +288,46 @@ function BookPage() {
                             </div>
                         </div>
 
-                        {/* Right Column: Summary, plus 2-column How to Read & Linked Cases */}
+                        {/* Right Column: Unified Summary + Case Notes, plus 2-column How to Read & Linked Cases */}
                         <div className={`lg:col-span-2 border ${BRONZE_BORDER} p-6 rounded-lg shadow-lg flex flex-col`}>
-                            <div>
-                                <ItemSummaryDisplay summaryText={workData.bookPurchaseDetails?.description_api || workData.summaryNotes} />
-                            </div>
+                            {(() => {
+                                const workSummary = (
+                                    workData.summaryNotes ||
+                                    workData.bookPurchaseDetails?.description_api ||
+                                    ''
+                                ).trim();
+                                const itemSummary = (itemData?.summaryNotes || '').trim();
+                                const primarySummary = workSummary || itemSummary;
+                                const showExtraNotes =
+                                    Boolean(workSummary && itemSummary) &&
+                                    workSummary.toLowerCase() !== itemSummary.toLowerCase() &&
+                                    !workSummary.toLowerCase().includes(itemSummary.slice(0, 80).toLowerCase());
+                                return (
+                                    <div className="space-y-4">
+                                        <ItemSummaryDisplay summaryText={primarySummary} />
+                                        {showExtraNotes && (
+                                            <div className="pt-4 border-t border-gray-800">
+                                                <h3 className={`text-sm uppercase tracking-wider font-semibold ${BRONZE_COLOR} mb-2`}>
+                                                    Case &amp; Archive Notes
+                                                </h3>
+                                                <p className="text-gray-300 text-sm leading-relaxed whitespace-pre-line">
+                                                    {itemSummary}
+                                                </p>
+                                            </div>
+                                        )}
+                                        {itemData?.keyQuotes && (
+                                            <div className="pt-4 border-t border-gray-800">
+                                                <h3 className={`text-sm uppercase tracking-wider font-semibold ${BRONZE_COLOR} mb-2`}>
+                                                    Key Quotes
+                                                </h3>
+                                                <p className="text-gray-300 text-sm italic leading-relaxed whitespace-pre-line">
+                                                    {itemData.keyQuotes}
+                                                </p>
+                                            </div>
+                                        )}
+                                    </div>
+                                );
+                            })()}
 
                             <div className="mt-6 pt-6 border-t border-gray-700 grid grid-cols-1 md:grid-cols-2 gap-6">
                                 <div>

@@ -71,7 +71,13 @@ router.get('/:id', async (req, res) => {
       },
       include: {
         individualCases: true, // Individuals associated with this factor
-        mediaItemMentions: true, // Media items mentioning this factor
+        mediaItemMentions: {
+          include: {
+            work: {
+              select: { id: true, title: true, workType: true },
+            },
+          },
+        }, // Media items mentioning this factor (with parent work for canonical /book and /film links)
 		relatedPersons: true,       // NEW - Fetch related OIPs
         relatedOrganizations: true  // NEW - Fetch related Organizations
       }

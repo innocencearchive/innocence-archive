@@ -44,6 +44,7 @@ const formatMediaType = (mediaType) => {
     if (!mediaType) return 'Media';
     if (mediaType === 'FILM') return 'Film';
     if (mediaType === 'DOCUMENTARY') return 'Documentary';
+    if (mediaType === 'DOCUSERIES') return 'Docuseries';
     const baseType = mediaType.replace('_CONTENT', '');
     return baseType.charAt(0).toUpperCase() + baseType.slice(1).toLowerCase();
 };
@@ -113,7 +114,7 @@ function FilmPage() {
                 const response = await apiClient.get(workApiUrl);
                 const fetchedWorkData = response.data;
 
-                if (fetchedWorkData.workType !== 'FILM' && fetchedWorkData.workType !== 'DOCUMENTARY') {
+                if (!['FILM', 'DOCUMENTARY', 'DOCUSERIES'].includes(fetchedWorkData.workType)) {
                      throw new Error(`FilmPage is only for Films or Documentaries. Found type: ${fetchedWorkData.workType}`);
                 }
                 setWorkData(fetchedWorkData);
@@ -339,10 +340,40 @@ function FilmPage() {
                                     </div>
                                 );
                             })()}
-                            <div>
-                                {/* --- CORRECTED SUMMARY DISPLAY LOGIC --- */}
-                                <ItemSummaryDisplay summaryText={workData.summaryNotes || itemData?.summaryNotes} />
-                            </div>
+                            {(() => {
+                                const workSummary = (workData.summaryNotes || '').trim();
+                                const itemSummary = (itemData?.summaryNotes || '').trim();
+                                const primarySummary = workSummary || itemSummary;
+                                const showExtraNotes =
+                                    Boolean(workSummary && itemSummary) &&
+                                    workSummary.toLowerCase() !== itemSummary.toLowerCase() &&
+                                    !workSummary.toLowerCase().includes(itemSummary.slice(0, 80).toLowerCase());
+                                return (
+                                    <div className="space-y-4">
+                                        <ItemSummaryDisplay summaryText={primarySummary} />
+                                        {showExtraNotes && (
+                                            <div className="pt-4 border-t border-gray-800">
+                                                <h3 className={`text-sm uppercase tracking-wider font-semibold ${BRONZE_COLOR} mb-2`}>
+                                                    Case &amp; Archive Notes
+                                                </h3>
+                                                <p className="text-gray-300 text-sm leading-relaxed whitespace-pre-line">
+                                                    {itemSummary}
+                                                </p>
+                                            </div>
+                                        )}
+                                        {itemData?.keyQuotes && (
+                                            <div className="pt-4 border-t border-gray-800">
+                                                <h3 className={`text-sm uppercase tracking-wider font-semibold ${BRONZE_COLOR} mb-2`}>
+                                                    Key Quotes
+                                                </h3>
+                                                <p className="text-gray-300 text-sm italic leading-relaxed whitespace-pre-line">
+                                                    {itemData.keyQuotes}
+                                                </p>
+                                            </div>
+                                        )}
+                                    </div>
+                                );
+                            })()}
 
                             <div className="mt-6 pt-6 border-t border-gray-700 grid grid-cols-1 md:grid-cols-2 gap-6">
                                 <div>

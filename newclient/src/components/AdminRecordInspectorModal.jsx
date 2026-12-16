@@ -61,16 +61,31 @@ function buildInitialForm(fields, row = null) {
   return form;
 }
 
+function stripShadowPrefix(title) {
+  return String(title || '')
+    .trim()
+    .replace(/^(?:book|film|documentary)\s+content\s*:\s*/i, '')
+    .replace(/\s+\((?:BOOK|FILM|DOCUMENTARY)\)$/i, '')
+    .trim();
+}
+
 function getPublicUrl(resource, record) {
   if (!record?.id) return null;
   if (resource === 'individuals') return `/profile/${record.id}`;
   if (resource === 'organizations') return `/organization/${record.id}`;
   if (resource === 'mediaworks') {
     if (record.workType === 'BOOK') return `/book/${record.id}`;
-    if (record.workType === 'PODCAST_SERIES') return `/media/${record.id}`;
+    if (['PODCAST_SERIES', 'DOCUSERIES', 'TV_SERIES'].includes(record.workType)) return `/media/${record.id}`;
     return `/film/${record.id}`;
   }
-  if (resource === 'mediaitems') return `/item/${record.id}`;
+  if (resource === 'mediaitems') {
+    const parentWorkId = record.work?.id || record.workId;
+    if (parentWorkId && record.itemMediaType === 'BOOK_CONTENT') return `/book/${parentWorkId}`;
+    if (parentWorkId && (record.itemMediaType === 'FILM_CONTENT' || record.itemMediaType === 'DOCUMENTARY_CONTENT')) {
+      return record.work?.workType === 'DOCUSERIES' ? `/media/${parentWorkId}` : `/film/${parentWorkId}`;
+    }
+    return `/item/${record.id}`;
+  }
   return null;
 }
 
@@ -592,12 +607,18 @@ function AdminRecordInspectorModal({
                             Media Appearances ({record.mediaItemAppearances.length})
                           </h3>
                           <ul className="space-y-1 text-xs text-gray-300">
-                            {record.mediaItemAppearances.map((m) => (
-                              <li key={m.id} className="bg-gray-800/50 rounded px-2.5 py-1.5">
-                                <span className="text-amber-300">{m.work?.title || m.itemMediaType}</span>
-                                {m.itemTitle && m.itemTitle !== m.work?.title ? ` — ${m.itemTitle}` : ''}
-                              </li>
-                            ))}
+                            {record.mediaItemAppearances.map((m) => {
+                              const isShadow = ['BOOK_CONTENT', 'FILM_CONTENT', 'DOCUMENTARY_CONTENT'].includes(
+                                m.itemMediaType
+                              );
+                              const cleanSub = stripShadowPrefix(m.itemTitle);
+                              return (
+                                <li key={m.id} className="bg-gray-800/50 rounded px-2.5 py-1.5">
+                                  <span className="text-amber-300">{m.work?.title || cleanSub || m.itemMediaType}</span>
+                                  {!isShadow && cleanSub && cleanSub !== m.work?.title ? ` — ${cleanSub}` : ''}
+                                </li>
+                              );
+                            })}
                           </ul>
                         </div>
                       )}
@@ -669,21 +690,75 @@ function AdminRecordInspectorModal({
                     </div>
                   )}
 
-                  {record.items?.length > 0 && (
+                  {record.contributingFactorsMentioned?.length > 0 && (
                     <div>
                       <h3 className="text-xs font-semibold uppercase tracking-wider text-gray-400 mb-1.5">
-                        Child Items / Episodes ({record.items.length})
+                        Contributing Factors ({record.contributingFactorsMentioned.length})
                       </h3>
-                      <ul className="space-y-1 text-xs text-gray-300 max-h-48 overflow-y-auto">
-                        {record.items.map((it) => (
-                          <li key={it.id} className="bg-gray-800/50 rounded px-2.5 py-1.5">
-                            {it.itemNumber ? `#${it.itemNumber} · ` : ''}
-                            {it.itemTitle || `Item #${it.id}`}
-                          </li>
+                      <div className="flex flex-wrap gap-1.5">
+                        {record.contributingFactorsMentioned.map((f) => (
+                          <span key={f.id} className="px-2.5 py-1 rounded bg-gray-800 border border-gray-700 text-xs text-amber-200">
+                            {f.name}
+                          </span>
                         ))}
-                      </ul>
+                      </div>
                     </div>
                   )}
+
+                  {(record.organizationsMentioned?.length > 0 || record.involvedPersonsMentioned?.length > 0) && (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                      {record.organizationsMentioned?.length > 0 && (
+                        <div>
+                          <h3 className="text-xs font-semibold uppercase tracking-wider text-gray-400 mb-1.5">
+                            Organizations Mentioned ({record.organizationsMentioned.length})
+                          </h3>
+                          <div className="flex flex-wrap gap-1.5">
+                            {record.organizationsMentioned.map((o) => (
+                              <span key={o.id} className="px-2 py-0.5 rounded bg-gray-800 border border-gray-700 text-xs text-gray-200">
+                                {o.name}
+                              </span>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+                      {record.involvedPersonsMentioned?.length > 0 && (
+                        <div>
+                          <h3 className="text-xs font-semibold uppercase tracking-wider text-gray-400 mb-1.5">
+                            Involved Persons ({record.involvedPersonsMentioned.length})
+                          </h3>
+                          <div className="flex flex-wrap gap-1.5">
+                            {record.involvedPersonsMentioned.map((p) => (
+                              <span key={p.id} className="px-2 py-0.5 rounded bg-gray-800 border border-gray-700 text-xs text-gray-200">
+                                {p.firstName} {p.lastName}
+                              </span>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {(() => {
+                    const visibleSubItems = (record.items || []).filter(
+                      (it) => !['BOOK_CONTENT', 'FILM_CONTENT', 'DOCUMENTARY_CONTENT'].includes(it.itemMediaType)
+                    );
+                    if (visibleSubItems.length === 0) return null;
+                    return (
+                      <div>
+                        <h3 className="text-xs font-semibold uppercase tracking-wider text-gray-400 mb-1.5">
+                          Episodes / Chapters ({visibleSubItems.length})
+                        </h3>
+                        <ul className="space-y-1 text-xs text-gray-300 max-h-48 overflow-y-auto">
+                          {visibleSubItems.map((it) => (
+                            <li key={it.id} className="bg-gray-800/50 rounded px-2.5 py-1.5">
+                              {it.itemNumber ? `#${it.itemNumber} · ` : ''}
+                              {it.itemTitle || `Item #${it.id}`}
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    );
+                  })()}
                 </>
               )}
             </div>

@@ -32,63 +32,101 @@ const getMediaIcon = (item) => {
 };
 
 
+const SHADOW_TYPES = new Set(['BOOK_CONTENT', 'FILM_CONTENT', 'DOCUMENTARY_CONTENT']);
+
+const stripContentPrefix = (title) =>
+    String(title || '')
+        .trim()
+        .replace(/^(?:book|film|documentary)\s+content\s*:\s*/i, '')
+        .replace(/\s+\((?:BOOK|FILM|DOCUMENTARY)\)$/i, '')
+        .trim();
+
 // **UPDATED Helper to determine link path based on media type**
 const getMediaLink = (item) => {
     const itemId = item?.id;
     const itemType = item?.itemMediaType;
-    const workId = item?.work?.id;
-    const workType = item?.work?.workType;
+    const workId = item?.work?.id || item?.workId;
+    const workType = item?.work?.workType || item?.workType;
 
-    // --- Priority 1: Link to Combined Page for Books/Films/Docs ---
-    // Check if the item itself is content OR if the parent work is the primary type
-    if (itemType === 'BOOK_CONTENT' || itemType === 'FILM_CONTENT' || itemType === 'DOCUMENTARY_CONTENT' || workType === 'BOOK' || workType === 'FILM' || workType === 'DOCUMENTARY') {
-        if (workId) {
-            return `/combined/${workId}`; // Use WORK ID for combined page
-        } else {
-            console.error(`RelatedMediaList: Missing workId for combined type (${itemType || workType}) item ID ${itemId}. Cannot generate correct link.`);
-            // Fallback to item page might be better than '#' if workId is missing
-            return itemId ? `/item/${itemId}` : '#';
-        }
+    // --- Priority 1: Standalone Books -> /book/:workId ---
+    if (itemType === 'BOOK_CONTENT' || (workType === 'BOOK' && itemType !== 'BOOK_CHAPTER')) {
+        if (workId) return `/book/${workId}`;
+        return itemId ? `/item/${itemId}` : '#';
     }
 
-    // --- Priority 2: Link to specific MediaItem page (Episodes, Chapters etc.) ---
-    // Check if it has an item ID and is NOT a primary content type handled above
-    if (itemId && itemType && itemType !== 'BOOK_CONTENT' && itemType !== 'FILM_CONTENT' && itemType !== 'DOCUMENTARY_CONTENT') {
+    // --- Priority 2: Films & Documentaries -> /film/:workId (Docuseries -> /media/:workId) ---
+    if (
+        itemType === 'FILM_CONTENT' ||
+        itemType === 'DOCUMENTARY_CONTENT' ||
+        workType === 'FILM' ||
+        workType === 'DOCUMENTARY'
+    ) {
+        if (workId) {
+            return workType === 'DOCUSERIES' ? `/media/${workId}` : `/film/${workId}`;
+        }
+        return itemId ? `/item/${itemId}` : '#';
+    }
+
+    // --- Priority 3: Specific MediaItem page (Podcast/TV Episodes, Book Chapters, Articles) ---
+    if (itemId && itemType && !SHADOW_TYPES.has(itemType)) {
         return `/item/${itemId}`;
     }
 
-    // --- Priority 3: Link to MediaWork page (Series, Podcast Series etc.) ---
-    // Check if it has a work ID and is NOT a primary work type handled above
-    if (workId && workType && workType !== 'BOOK' && workType !== 'FILM' && workType !== 'DOCUMENTARY') {
-         return `/media/${workId}`; // Use WORK ID for work page
+    // --- Priority 4: MediaWork page (Podcast Series, TV Series, Docuseries) ---
+    if (workId) {
+        return `/media/${workId}`;
     }
 
-    // --- Fallback: If it's somehow just a work object passed directly (less likely) ---
-    // Check if 'item' itself has an ID and a workType (and wasn't caught above)
-    if (item?.id && item?.workType && item.workType !== 'BOOK' && item.workType !== 'FILM' && item.workType !== 'DOCUMENTARY') {
-         return `/media/${item.id}`; // Use ITEM ID as WORK ID here
+    if (item?.id && item?.workType) {
+        if (item.workType === 'BOOK') return `/book/${item.id}`;
+        if (item.workType === 'FILM' || item.workType === 'DOCUMENTARY') return `/film/${item.id}`;
+        return `/media/${item.id}`;
     }
 
-    // If no suitable link can be determined
     console.warn("Could not determine link for related media item:", item);
-    return "#"; // Default fallback
+    return "#";
 };
 
-// Helper to format type string (more descriptive)
+// Helper to format clean human-readable type label (never showing "book content" / "film content")
 const formatMediaTypeString = (item) => {
-     const itemType = item?.itemMediaType;
-     const workType = item?.work?.workType;
+    const itemType = item?.itemMediaType;
+    const workType = item?.work?.workType || item?.workType;
 
-     // Prioritize specific item type if available
-     if (itemType && itemType !== 'UNKNOWN' && itemType !== 'OTHER') {
-         return itemType.replace(/_/g, ' ').toLowerCase();
-     }
-     // Fallback to work type if item type is generic or missing
-     if (workType && workType !== 'UNKNOWN' && workType !== 'OTHER') {
-         return workType.replace(/_/g, ' ').toLowerCase();
-     }
-     return 'media'; // Generic fallback
-}
+    if (itemType === 'BOOK_CONTENT' || (workType === 'BOOK' && itemType !== 'BOOK_CHAPTER')) return 'Book';
+    if (itemType === 'BOOK_CHAPTER') return 'Book Chapter';
+    if (itemType === 'FILM_CONTENT' || workType === 'FILM') return 'Film';
+    if (workType === 'DOCUSERIES') return 'Docuseries';
+    if (itemType === 'DOCUMENTARY_CONTENT' || workType === 'DOCUMENTARY') return 'Documentary';
+    if (itemType === 'PODCAST_EPISODE') return 'Podcast Episode';
+    if (itemType === 'TV_EPISODE') return 'TV Episode';
+    if (workType === 'PODCAST_SERIES') return 'Podcast';
+    if (workType === 'TV_SERIES') return 'TV Series';
+    if (itemType === 'ACADEMIC_PAPER' || workType === 'ACADEMIC_PAPER') return 'Academic Paper';
+    if (itemType === 'ARTICLE' || workType === 'NEWS_ARTICLE') return 'Article';
+
+    if (itemType && itemType !== 'UNKNOWN' && itemType !== 'OTHER') {
+        return itemType.replace(/_/g, ' ').toLowerCase();
+    }
+    if (workType && workType !== 'UNKNOWN' && workType !== 'OTHER') {
+        return workType.replace(/_/g, ' ').toLowerCase();
+    }
+    return 'Media';
+};
+
+const getDisplayTitle = (item) => {
+    const itemType = item?.itemMediaType;
+    const workType = item?.work?.workType;
+    const workTitle = item?.work?.title?.trim();
+    const cleanedItemTitle = stripContentPrefix(item?.itemTitle);
+
+    if (
+        SHADOW_TYPES.has(itemType) ||
+        ((workType === 'BOOK' || workType === 'FILM' || workType === 'DOCUMENTARY') && itemType !== 'BOOK_CHAPTER')
+    ) {
+        return workTitle || cleanedItemTitle || 'Untitled Media';
+    }
+    return cleanedItemTitle || workTitle || 'Untitled Media';
+};
 
 /**
  * RelatedMediaList Component
@@ -101,8 +139,7 @@ const formatMediaTypeString = (item) => {
  * - isLoading: Boolean indicating if data is loading.
  * - error: String containing error message, or null/undefined if no error.
  */
-const RelatedMediaList = ({ mediaItems, isLoading, error }) => {
-    const title = "Related Media Items";
+const RelatedMediaList = ({ mediaItems, isLoading, error, title = "Related Media" }) => {
 
     const renderContent = () => {
         if (isLoading) {
@@ -127,21 +164,22 @@ const RelatedMediaList = ({ mediaItems, isLoading, error }) => {
             return <p className="text-sm text-gray-400 italic pl-1 py-4">No related media items listed.</p>;
         }
 
+        const seenTargets = new Set();
+        const dedupedItems = mediaItems.filter((item) => {
+            if (!item?.id) return false;
+            const path = getMediaLink(item);
+            const dedupKey = path !== '#' ? path : `item-${item.id}`;
+            if (seenTargets.has(dedupKey)) return false;
+            seenTargets.add(dedupKey);
+            return true;
+        });
+
         return (
             <ul className="space-y-2 text-sm">
-                {mediaItems.map(item => {
-                    // Determine the best title to display (item title or work title)
-                    // **Crucial**: Assumes the 'item' objects in mediaItems have 'id' and potentially 'itemTitle',
-                    // and nested 'work' object with 'id', 'title', and 'workType'.
-                    const displayTitle = item.itemTitle || item?.work?.title || 'Untitled Media';
-                    const linkPath = getMediaLink(item); // Use the updated helper
-                    const typeString = formatMediaTypeString(item); // Use the updated helper
-
-                    // Ensure item has a unique key (using item.id)
-                    if (!item.id) {
-                         console.warn("RelatedMediaList item missing ID:", item);
-                         return null; // Skip rendering if no ID
-                    }
+                {dedupedItems.map(item => {
+                    const displayTitle = getDisplayTitle(item);
+                    const linkPath = getMediaLink(item);
+                    const typeString = formatMediaTypeString(item);
 
                     return (
                         <li key={item.id} className="flex items-start"> {/* Use unique item ID as key */}

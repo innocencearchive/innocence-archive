@@ -14,9 +14,18 @@ import { Mic, Tv, BookOpen as BookIcon, Film as FilmIcon, FileText } from 'lucid
  */
 const ItemListItem = ({ item }) => {
 
-  // --- Determine Display Title ---
-  // Use schema field 'itemTitle', provide fallback
-  const displayTitle = item.itemTitle ?? 'Untitled Item';
+  // --- Determine Display Title (strip internal "Book/Film/Documentary Content:" prefixes) ---
+  const rawTitle = String(item.itemTitle || '')
+    .trim()
+    .replace(/^(?:book|film|documentary)\s+content\s*:\s*/i, '')
+    .replace(/\s+\((?:BOOK|FILM|DOCUMENTARY)\)$/i, '')
+    .trim();
+  const displayTitle =
+    item.itemMediaType === 'BOOK_CONTENT' ||
+    item.itemMediaType === 'FILM_CONTENT' ||
+    item.itemMediaType === 'DOCUMENTARY_CONTENT'
+      ? item.work?.title || rawTitle || 'Untitled Media'
+      : rawTitle || item.work?.title || 'Untitled Item';
 
   // --- Format Release Date ---
   // Use schema field 'releaseDate', format if it exists
@@ -71,19 +80,19 @@ const ItemListItem = ({ item }) => {
     return <li className="py-2 text-red-500">Item data is missing ID.</li>;
   }
 
-  // Check if it's a type that should use the combined page
-  if (itemType === 'BOOK_CONTENT' || itemType === 'FILM_CONTENT' || itemType === 'DOCUMENTARY_CONTENT') {
-    if (typeof workId !== 'undefined') {
-      linkPath = `/combined/${workId}`; // Link to CombinedMediaPage using WORK ID
+  // Route standalone book/film/documentary content items straight to their canonical BookPage / FilmPage
+  const resolvedWorkId = workId ?? item.work?.id;
+  if (itemType === 'BOOK_CONTENT') {
+    linkPath = resolvedWorkId ? `/book/${resolvedWorkId}` : `/item/${itemId}`;
+  } else if (itemType === 'FILM_CONTENT' || itemType === 'DOCUMENTARY_CONTENT') {
+    if (resolvedWorkId) {
+      linkPath = item.work?.workType === 'DOCUSERIES' ? `/media/${resolvedWorkId}` : `/film/${resolvedWorkId}`;
     } else {
-      // Log an error if workId is missing for combined types
-      console.error(`ItemListItem: Missing workId for combined type (${itemType}) item ID ${itemId}. Cannot generate correct link.`);
-      // Optionally, you could link to the item page as a fallback, but it might be confusing
-      // linkPath = `/item/${itemId}`;
+      linkPath = `/item/${itemId}`;
     }
   } else {
     // For all other types (episodes, chapters, etc.), link to the standard item page
-    linkPath = `/item/${itemId}`; // Link to MediaItemPage using ITEM ID
+    linkPath = `/item/${itemId}`;
   }
 
   return (

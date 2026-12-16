@@ -97,6 +97,9 @@ const getResultIcon = (result) => {
 
 const formatTypeName = (type) => {
   if (!type) return '';
+  if (type === 'BOOK_CONTENT') return 'Book';
+  if (type === 'FILM_CONTENT') return 'Film';
+  if (type === 'DOCUMENTARY_CONTENT') return 'Documentary';
   return type.replace(/_/g, ' ').toLowerCase().replace(/\b\w/g, (l) => l.toUpperCase());
 };
 

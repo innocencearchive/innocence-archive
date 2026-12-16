@@ -63,6 +63,15 @@ const VALID_MEDIA_ITEM_TYPES = new Set([
   'PODCAST_EPISODE', 'TV_EPISODE', 'BOOK_CONTENT', 'FILM_CONTENT',
   'DOCUMENTARY_CONTENT', 'BOOK_CHAPTER', 'ARTICLE', 'ACADEMIC_PAPER', 'OTHER', 'UNKNOWN',
 ]);
+
+function cleanShadowItemTitle(rawItemTitle, workTitle) {
+  const cleaned = String(rawItemTitle || '')
+    .trim()
+    .replace(/^(?:book|film|documentary)\s+content\s*:\s*/i, '')
+    .replace(/\s+\((?:BOOK|FILM|DOCUMENTARY)\)$/i, '')
+    .trim();
+  return cleaned || String(workTitle || '').trim();
+}
 const VALID_STREAMING_TYPES = new Set(['SUBSCRIPTION', 'RENT', 'BUY', 'FREE', 'OTHER', 'UNKNOWN']);
 
 function parseIntOrNull(val) {
@@ -448,7 +457,7 @@ router.post('/preview', async (req, res) => {
             bookPurchaseDetails: bpd,
             mediaItem: {
               ...mi,
-              itemTitle: mi.itemTitle || `Book Content: ${title}`,
+              itemTitle: cleanShadowItemTitle(mi.itemTitle, title),
               itemMediaType: 'BOOK_CONTENT',
             },
             featuredIndividuals,
@@ -1239,7 +1248,7 @@ router.post('/commit', async (req, res) => {
             });
           }
 
-          const itemTitle = (mi.itemTitle || `Book Content: ${work.title}`).trim();
+          const itemTitle = cleanShadowItemTitle(mi.itemTitle, work.title);
           const itemFactorIds = (mi.contributingFactorCodes || [])
             .map((code) => factorIdByCode.get(code))
             .filter(Boolean)
@@ -1545,7 +1554,10 @@ router.post('/commit', async (req, res) => {
                 : workType === 'FILM'
                   ? 'FILM_CONTENT'
                   : 'DOCUMENTARY_CONTENT';
-            const itemTitle = (mi.itemTitle || `${work.title} (${workType})`).trim();
+            const itemTitle =
+              itemMediaType === 'FILM_CONTENT' || itemMediaType === 'DOCUMENTARY_CONTENT'
+                ? cleanShadowItemTitle(mi.itemTitle, work.title)
+                : (mi.itemTitle || work.title).trim();
             const releaseDateObj = mi.releaseDate ? new Date(mi.releaseDate) : null;
             const validReleaseDate = releaseDateObj && !Number.isNaN(releaseDateObj.getTime()) ? releaseDateObj : null;
 

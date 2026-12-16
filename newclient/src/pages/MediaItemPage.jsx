@@ -96,6 +96,25 @@ function MediaItemPage() {
             try {
                 const response = await apiClient.get(apiUrl);
                 const data = response.data; // Axios provides data directly
+
+                // Standalone Book/Film shadow MediaItems always redirect cleanly to their canonical BookPage / FilmPage
+                const parentWorkId = data?.work?.id || data?.workId;
+                if (parentWorkId && data?.itemMediaType === 'BOOK_CONTENT') {
+                    navigate(`/book/${parentWorkId}`, { replace: true });
+                    return;
+                }
+                if (
+                    parentWorkId &&
+                    (data?.itemMediaType === 'FILM_CONTENT' || data?.itemMediaType === 'DOCUMENTARY_CONTENT')
+                ) {
+                    const target =
+                        data?.work?.workType === 'DOCUSERIES'
+                            ? `/media/${parentWorkId}`
+                            : `/film/${parentWorkId}`;
+                    navigate(target, { replace: true });
+                    return;
+                }
+
                 setItemData(data);
             } catch (err) {
                 console.error("Fetch item data error:", err);

@@ -117,6 +117,16 @@ app.use('/api/admin', adminRoutes);
 app.listen(PORT, () => {
   console.log(`Server listening on port ${PORT}`);
   console.log(`API available at http://localhost:${PORT}`);
+  if (typeof adminRoutes.normalizeShadowContentItems === 'function') {
+    adminRoutes
+      .normalizeShadowContentItems(prisma)
+      .then((res) => {
+        if (res.titlesCleaned > 0 || res.worksBackfilled > 0 || res.verificationSynced > 0) {
+          console.log('Normalized standalone Book/Film shadow items:', res);
+        }
+      })
+      .catch((err) => console.warn('Startup shadow-item normalization skipped:', err.message));
+  }
 });
 
 // --- Graceful Shutdown ---

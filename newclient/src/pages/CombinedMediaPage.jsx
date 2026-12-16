@@ -101,8 +101,22 @@ function CombinedMediaPage() {
                 const response = await apiClient.get(workApiUrl);
                 const fetchedWorkData = response.data; // Axios provides data directly
 
-                if (fetchedWorkData.workType !== 'BOOK' && fetchedWorkData.workType !== 'FILM' && fetchedWorkData.workType !== 'DOCUMENTARY') {
-                     throw new Error(`This page is only for Books, Films, or Documentaries. Found type: ${fetchedWorkData.workType}`);
+                // Redirect legacy /combined/:id links straight to the canonical BookPage, FilmPage, or MediaWorkPage
+                if (fetchedWorkData?.workType === 'BOOK') {
+                    navigate(`/book/${workId}`, { replace: true });
+                    return;
+                }
+                if (fetchedWorkData?.workType === 'FILM' || fetchedWorkData?.workType === 'DOCUMENTARY') {
+                    navigate(`/film/${workId}`, { replace: true });
+                    return;
+                }
+                if (
+                    fetchedWorkData?.workType === 'DOCUSERIES' ||
+                    fetchedWorkData?.workType === 'PODCAST_SERIES' ||
+                    fetchedWorkData?.workType === 'TV_SERIES'
+                ) {
+                    navigate(`/media/${workId}`, { replace: true });
+                    return;
                 }
                 setWorkData(fetchedWorkData);
                 const contentItem = fetchedWorkData.items?.find(item =>

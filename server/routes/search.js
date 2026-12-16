@@ -5,11 +5,21 @@ const { PrismaClient, MediaWorkType, MediaItemType } = require('@prisma/client')
 const router = express.Router();
 const prisma = new PrismaClient();
 
-// Helper to format enum/type names nicely
+// Helper to format enum/type names nicely (never exposing internal *_CONTENT labels)
 const formatTypeName = (typeStr) => {
   if (!typeStr) return '';
+  if (typeStr === 'BOOK_CONTENT') return 'Book';
+  if (typeStr === 'FILM_CONTENT') return 'Film';
+  if (typeStr === 'DOCUMENTARY_CONTENT') return 'Documentary';
   return typeStr.replace(/_/g, ' ').toLowerCase().replace(/\b\w/g, (l) => l.toUpperCase());
 };
+
+const stripShadowPrefix = (title) =>
+  String(title || '')
+    .trim()
+    .replace(/^(?:book|film|documentary)\s+content\s*:\s*/i, '')
+    .replace(/\s+\((?:BOOK|FILM|DOCUMENTARY)\)$/i, '')
+    .trim();
 
 // Helper function to determine the correct path for media results
 const getMediaPath = (mediaObject, resultCategory) => {
@@ -409,10 +419,18 @@ router.get('/', async (req, res) => {
       ) {
         return;
       }
+      const isShadowContent =
+        item.itemMediaType === MediaItemType.BOOK_CONTENT ||
+        item.itemMediaType === MediaItemType.FILM_CONTENT ||
+        item.itemMediaType === MediaItemType.DOCUMENTARY_CONTENT;
+      const cleanItemName = isShadowContent
+        ? item.work?.title || stripShadowPrefix(item.itemTitle) || 'Untitled Media'
+        : stripShadowPrefix(item.itemTitle) || 'Untitled Item';
+
       combinedResults.push({
         id: item.id,
         type: 'mediaItem',
-        name: item.itemTitle || 'Untitled Item',
+        name: cleanItemName,
         parentWorkTitle: item.work?.title || 'Unknown Work',
         itemMediaType: item.itemMediaType,
         parentWorkType: item.work?.workType,
