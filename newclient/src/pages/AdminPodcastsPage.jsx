@@ -81,6 +81,7 @@ function AdminPodcastsPage() {
   const [episodeSearch, setEpisodeSearch] = useState('');
   const [inspectorIndex, setInspectorIndex] = useState(null);
   const [inspectorMode, setInspectorMode] = useState('preview');
+  const [inspectedIndividual, setInspectedIndividual] = useState(null);
 
   const loadData = async () => {
     setLoading(true);
@@ -360,10 +361,14 @@ function AdminPodcastsPage() {
       ? {
           id: filteredEpisodes[inspectorIndex].id,
           resource: 'mediaitems',
+          entityLabel: 'Episode',
+          title: filteredEpisodes[inspectorIndex].itemTitle || `Episode #${filteredEpisodes[inspectorIndex].id}`,
           label: filteredEpisodes[inspectorIndex].itemTitle || `Episode #${filteredEpisodes[inspectorIndex].id}`,
           verificationStatus: filteredEpisodes[inspectorIndex].verificationStatus,
         }
       : null;
+
+  const inspectedItem = inspectedIndividual || inspectedEpisode;
 
   const unverifiedCount =
     typeof data.totalUnverifiedEpisodes === 'number'
@@ -909,6 +914,7 @@ function AdminPodcastsPage() {
                         onClick={() => {
                           setEpisodeFilter(opt.id);
                           setInspectorIndex(null);
+                          setInspectedIndividual(null);
                         }}
                         className={`px-2.5 py-1 rounded font-medium transition-colors ${
                           episodeFilter === opt.id
@@ -927,6 +933,7 @@ function AdminPodcastsPage() {
                       onChange={(e) => {
                         setEpisodeSearch(e.target.value);
                         setInspectorIndex(null);
+                        setInspectedIndividual(null);
                       }}
                       placeholder="Filter episodes or individuals..."
                       className="pl-2.5 pr-7 py-1.5 bg-gray-900 border border-gray-700 rounded text-xs text-white w-56 focus:outline-none focus:ring-1 focus:ring-amber-500"
@@ -971,6 +978,7 @@ function AdminPodcastsPage() {
                             <button
                               type="button"
                               onClick={() => {
+                                setInspectedIndividual(null);
                                 setInspectorMode('preview');
                                 setInspectorIndex(idx);
                               }}
@@ -986,8 +994,31 @@ function AdminPodcastsPage() {
                           <td className="py-2.5 pr-3 text-gray-300">{ep.work?.title || '—'}</td>
                           <td className="py-2.5 pr-3 space-y-1">
                             {ep.individualsFeatured?.length > 0 ? (
-                              <div className="text-amber-300">
-                                {ep.individualsFeatured.map((i) => `${i.firstName} ${i.lastName}`).join(', ')}
+                              <div className="flex flex-wrap gap-1">
+                                {ep.individualsFeatured.map((i) => {
+                                  const fullName = [i.firstName, i.lastName].filter(Boolean).join(' ') || `Individual #${i.id}`;
+                                  return (
+                                    <button
+                                      key={i.id}
+                                      type="button"
+                                      onClick={() => {
+                                        setInspectorIndex(null);
+                                        setInspectorMode('preview');
+                                        setInspectedIndividual({
+                                          id: i.id,
+                                          resource: 'individuals',
+                                          entityLabel: 'Individual',
+                                          title: fullName,
+                                        });
+                                      }}
+                                      title={`Inspect ${fullName}'s record`}
+                                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-950/60 hover:bg-amber-900/80 border border-amber-700/60 text-amber-300 hover:text-amber-100 text-[11px] font-medium transition-colors cursor-pointer"
+                                    >
+                                      <User size={10} className="shrink-0" />
+                                      {fullName}
+                                    </button>
+                                  );
+                                })}
                               </div>
                             ) : (
                               <span className="text-red-400/80 italic">No individual linked</span>
@@ -1027,6 +1058,7 @@ function AdminPodcastsPage() {
                             <button
                               type="button"
                               onClick={() => {
+                                setInspectedIndividual(null);
                                 setInspectorMode('preview');
                                 setInspectorIndex(idx);
                               }}
@@ -1037,6 +1069,7 @@ function AdminPodcastsPage() {
                             <button
                               type="button"
                               onClick={() => {
+                                setInspectedIndividual(null);
                                 setInspectorMode('edit');
                                 setInspectorIndex(idx);
                               }}
@@ -1066,17 +1099,20 @@ function AdminPodcastsPage() {
         )}
       </div>
 
-      {/* Live Slide-Over Preview & Full Editor Modal for Podcast Episodes */}
-      {inspectedEpisode && (
+      {/* Live Slide-Over Preview & Full Editor Modal for Podcast Episodes & Linked Individuals */}
+      {inspectedItem && (
         <AdminRecordInspectorModal
-          item={inspectedEpisode}
+          item={inspectedItem}
           initialMode={inspectorMode}
-          onClose={() => setInspectorIndex(null)}
+          onClose={() => {
+            setInspectorIndex(null);
+            setInspectedIndividual(null);
+          }}
           onUpdated={async () => {
             await loadData();
           }}
-          hasPrev={inspectorIndex > 0}
-          hasNext={inspectorIndex < filteredEpisodes.length - 1}
+          hasPrev={!inspectedIndividual && inspectorIndex > 0}
+          hasNext={!inspectedIndividual && inspectorIndex < filteredEpisodes.length - 1}
           onPrev={() => setInspectorIndex((i) => (i !== null && i > 0 ? i - 1 : i))}
           onNext={() =>
             setInspectorIndex((i) => (i !== null && i < filteredEpisodes.length - 1 ? i + 1 : i))

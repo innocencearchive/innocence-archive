@@ -25,6 +25,8 @@ import {
   EyeOff,
   RotateCcw,
   Sparkles,
+  ArrowLeft,
+  User,
 } from 'lucide-react';
 import apiClient from '../apiClient';
 import { ADMIN_RESOURCES } from '../pages/adminResourceConfig';
@@ -116,9 +118,21 @@ function AdminRecordInspectorModal({
   hasPrev = false,
   hasNext = false,
 }) {
-  const resource = item?.resource;
-  const id = item?.id;
+  const [drillStack, setDrillStack] = useState([]);
+  const activeItem = drillStack.length > 0 ? drillStack[drillStack.length - 1] : item;
+  const isDrilledIn = drillStack.length > 0;
+  const parentItem =
+    drillStack.length > 1
+      ? drillStack[drillStack.length - 2]
+      : drillStack.length === 1
+        ? item
+        : null;
+
+  const resource = activeItem?.resource;
+  const id = activeItem?.id;
   const config = ADMIN_RESOURCES[resource];
+  const effectiveHasPrev = !isDrilledIn && hasPrev;
+  const effectiveHasNext = !isDrilledIn && hasNext;
 
   const [mode, setMode] = useState(initialMode); // 'preview' | 'edit'
   const [record, setRecord] = useState(null);
@@ -146,21 +160,33 @@ function AdminRecordInspectorModal({
   const [newLinkHeadline, setNewLinkHeadline] = useState('');
   const [addingLink, setAddingLink] = useState(false);
 
+  // Reset drill-down stack when parent switches root items
+  useEffect(() => {
+    setDrillStack([]);
+  }, [item?.resource, item?.id]);
+
   // Sync mode when switching items or opening
   useEffect(() => {
-    setMode(initialMode);
+    setMode(isDrilledIn ? 'preview' : initialMode);
     setSaveMessage(null);
     setError(null);
-  }, [resource, id, initialMode]);
+    setDraftNotice(null);
+  }, [resource, id, initialMode, isDrilledIn]);
 
-  // Close on Escape
+  // Close on Escape (or step back if drilled into a related record)
   useEffect(() => {
     const onKeyDown = (e) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape') {
+        if (drillStack.length > 0) {
+          setDrillStack((prev) => prev.slice(0, -1));
+        } else {
+          onClose();
+        }
+      }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [onClose]);
+  }, [onClose, drillStack.length]);
 
   const loadRecord = useCallback(async () => {
     if (!resource || !id) return;
@@ -253,7 +279,7 @@ function AdminRecordInspectorModal({
       await apiClient.put(`${config.endpoint}/${record.id}`, payload);
       await loadRecord();
       if (onUpdated) await onUpdated();
-      if (advanceAfter && hasNext) {
+      if (advanceAfter && effectiveHasNext) {
         onNext();
       } else {
         setSaveMessage(alsoVerify ? 'Saved changes and marked VERIFIED.' : 'Changes saved.');
@@ -278,9 +304,9 @@ function AdminRecordInspectorModal({
         verificationNotes: quickNotes,
       });
       if (onUpdated) await onUpdated();
-      if (advanceAfter && hasNext) {
+      if (advanceAfter && effectiveHasNext) {
         onNext();
-      } else if (nextStatus === 'VERIFIED') {
+      } else if (nextStatus === 'VERIFIED' && !isDrilledIn) {
         onClose();
       } else {
         await loadRecord();
@@ -332,7 +358,11 @@ function AdminRecordInspectorModal({
       : resource === 'mediaitems'
         ? record.itemTitle || `Item #${record.itemNumber || record.id}`
         : record.title || record.name || `#${record.id}`
-    : item?.title || 'Loading...';
+    : activeItem?.title || activeItem?.label || 'Loading...';
+
+  const parentLabel = parentItem
+    ? `${parentItem.entityLabel ? `${parentItem.entityLabel}: ` : ''}${parentItem.title || parentItem.label || `#${parentItem.id}`}`
+    : '';
 
   return (
     <div
@@ -343,12 +373,27 @@ function AdminRecordInspectorModal({
         className="w-full max-w-3xl bg-gray-900 border-l border-gray-700 h-full flex flex-col shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
+        {/* Drill-down Back Bar */}
+        {isDrilledIn && (
+          <div className="px-5 py-2 border-b border-amber-800/50 bg-amber-950/40 flex items-center justify-between gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => setDrillStack((prev) => prev.slice(0, -1))}
+              className="inline-flex items-center gap-1.5 text-xs font-medium text-amber-300 hover:text-amber-200 min-w-0"
+            >
+              <ArrowLeft size={14} className="shrink-0" />
+              <span className="truncate">Back to {parentLabel}</span>
+            </button>
+            <span className="text-[11px] text-amber-400/70 shrink-0">Esc to go back</span>
+          </div>
+        )}
+
         {/* Top Bar */}
         <div className="px-5 py-4 border-b border-gray-700 bg-gray-950/80 flex flex-wrap items-center justify-between gap-3 shrink-0">
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2 mb-1">
               <span className="px-2 py-0.5 text-[11px] font-semibold uppercase rounded bg-gray-800 text-amber-300 border border-gray-700">
-                {item.entityLabel} #{item.id}
+                {activeItem.entityLabel || resource} #{activeItem.id}
               </span>
               {record?.verificationStatus && (
                 <span
@@ -419,7 +464,7 @@ function AdminRecordInspectorModal({
 
             <button
               type="button"
-              disabled={!hasPrev}
+              disabled={!effectiveHasPrev}
               onClick={onPrev}
               title="Previous queue item"
               className="p-1.5 rounded bg-gray-800 hover:bg-gray-700 disabled:opacity-30 border border-gray-700 text-gray-200"
@@ -428,7 +473,7 @@ function AdminRecordInspectorModal({
             </button>
             <button
               type="button"
-              disabled={!hasNext}
+              disabled={!effectiveHasNext}
               onClick={onNext}
               title="Next queue item"
               className="p-1.5 rounded bg-gray-800 hover:bg-gray-700 disabled:opacity-30 border border-gray-700 text-gray-200"
@@ -681,11 +726,44 @@ function AdminRecordInspectorModal({
                         Featured Individuals ({record.individualsFeatured.length})
                       </h3>
                       <div className="flex flex-wrap gap-1.5">
-                        {record.individualsFeatured.map((i) => (
-                          <span key={i.id} className="px-2.5 py-1 rounded bg-gray-800 border border-gray-700 text-xs text-amber-200">
-                            {i.firstName} {i.lastName}
-                          </span>
-                        ))}
+                        {record.individualsFeatured.map((i) => {
+                          const fullName = [i.firstName, i.lastName].filter(Boolean).join(' ') || `Individual #${i.id}`;
+                          return (
+                            <span
+                              key={i.id}
+                              className="inline-flex items-center rounded bg-gray-800 border border-amber-700/60 text-xs text-amber-200 overflow-hidden"
+                            >
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setDrillStack((prev) => [
+                                    ...prev,
+                                    {
+                                      resource: 'individuals',
+                                      entityLabel: 'Individual',
+                                      id: i.id,
+                                      title: fullName,
+                                    },
+                                  ])
+                                }
+                                title={`Inspect ${fullName}'s record in this panel`}
+                                className="inline-flex items-center gap-1.5 px-2.5 py-1 hover:bg-amber-900/50 hover:text-amber-100 transition-colors cursor-pointer"
+                              >
+                                <User size={11} className="text-amber-400 shrink-0" />
+                                {fullName}
+                              </button>
+                              <a
+                                href={`/profile/${i.id}`}
+                                target="_blank"
+                                rel="noreferrer"
+                                title={`Open ${fullName}'s public profile in new tab`}
+                                className="px-1.5 py-1 border-l border-amber-700/40 text-gray-400 hover:text-sky-300 hover:bg-gray-700/70 transition-colors"
+                              >
+                                <ExternalLink size={11} />
+                              </a>
+                            </span>
+                          );
+                        })}
                       </div>
                     </div>
                   )}
@@ -868,7 +946,7 @@ function AdminRecordInspectorModal({
                     );
                   }
 
-                  const isIndividualStory = item.resource === 'individuals' && field.name === 'narrativeSummary';
+                  const isIndividualStory = resource === 'individuals' && field.name === 'narrativeSummary';
                   return (
                     <div key={field.name} className={isWide ? 'md:col-span-2' : ''}>
                       <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
@@ -885,7 +963,7 @@ function AdminRecordInspectorModal({
                               setDraftNotice(null);
                               setError(null);
                               try {
-                                const res = await apiClient.post(`/admin/tools/individuals/${item.id}/draft-story`);
+                                const res = await apiClient.post(`/admin/tools/individuals/${id}/draft-story`);
                                 if (res.data?.draft) {
                                   setFormData((prev) => ({
                                     ...prev,
@@ -1068,7 +1146,7 @@ function AdminRecordInspectorModal({
                   >
                     <CheckCircle2 size={14} className="mr-1" /> Verify
                   </button>
-                  {hasNext && (
+                  {effectiveHasNext && (
                     <button
                       type="button"
                       disabled={actionBusy || loading}
@@ -1104,7 +1182,7 @@ function AdminRecordInspectorModal({
                       <RotateCcw size={13} className="mr-1" /> Send to Unverified
                     </button>
                   )}
-                  {item.resource === 'individuals' && record && (
+                  {resource === 'individuals' && record && (
                     <button
                       type="button"
                       disabled={actionBusy || loading}
@@ -1112,11 +1190,11 @@ function AdminRecordInspectorModal({
                         setActionBusy(true);
                         try {
                           const nextPub = !record.isPublished;
-                          await apiClient.patch(`/admin/verify/individuals/${item.id}`, {
+                          await apiClient.patch(`/admin/verify/individuals/${id}`, {
                             isPublished: nextPub,
                           });
                           setRecord((prev) => (prev ? { ...prev, isPublished: nextPub } : prev));
-                          if (onUpdated) await onUpdated({ action: 'publish_toggle', isPublished: nextPub, item });
+                          if (onUpdated) await onUpdated({ action: 'publish_toggle', isPublished: nextPub, item: activeItem });
                         } catch (err) {
                           setError(err.response?.data?.message || 'Failed to toggle publish state.');
                         } finally {
@@ -1172,11 +1250,11 @@ function AdminRecordInspectorModal({
                 <button
                   type="button"
                   disabled={saving}
-                  onClick={() => handleSaveEdit({ alsoVerify: true, advanceAfter: hasNext })}
+                  onClick={() => handleSaveEdit({ alsoVerify: true, advanceAfter: effectiveHasNext })}
                   className="inline-flex items-center px-3.5 py-1.5 rounded bg-green-700 hover:bg-green-600 disabled:opacity-40 text-white text-xs font-semibold"
                 >
                   <CheckCircle2 size={14} className="mr-1.5" />
-                  {hasNext ? 'Save, Verify & Next →' : 'Save & Verify'}
+                  {effectiveHasNext ? 'Save, Verify & Next →' : 'Save & Verify'}
                 </button>
               </div>
             </div>
