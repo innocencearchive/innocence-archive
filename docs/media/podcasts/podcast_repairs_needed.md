@@ -55,3 +55,34 @@ Tracks *Wrongful Conviction* (and future series) episodes that need manual repai
 
 | Date Flagged | MediaItem ID | Ep # | Episode Title | Model | Issues / Repairs Needed |
 |---|---|---|---|---|---|
+| 2026-12-08 | `#313` | `#426` | #426 Maggie Freleng with Jason Walton | `gemini-3.6-flash` | LOW_WPM (65 wpm — 2894 words for 44.5m audio); ABRUPT_TRANSCRIPT_END ('...cameras?" He said, "Yeah, we still have tapes." So he asked,') |
+| 2026-12-08 | `#314` | `#425` | #425 Jason Flom with Larry Smith Jr. | `gemini-3.6-flash` | POSSIBLE_HOMONYM_STATE_MISMATCH (linked ID #3468 Larry Smith [Ohio] vs audio [Michigan]) |
+| 2026-12-08 | `#318` | `#421` | #421 Jason Flom with James Gibson | `gemini-3.6-flash` | LOW_WPM (29 wpm — 1254 words for 43.1m audio); ABRUPT_TRANSCRIPT_END ('...is Peter Gun. You know my nickname is Peter Gun." They said,') |
+| 2026-12-08 | `#319` | `#420` | #420 Maggie Freleng with Wilson Rivera | `gemini-3.6-flash` | LOW_WPM (65 wpm — 2574 words for 39.4m audio); ABRUPT_TRANSCRIPT_END ('...ad turned up at his house, desperate for money. 'Roger said,') |
+| 2026-12-08 | `#323` | `#416` | #416 Jason Flom and Maggie Freleng with Andre Brown (Live from the UJC Summit 2023) | `gemini-3.6-flash` | POSSIBLE_HOMONYM_STATE_MISMATCH (linked ID #4590 Andre Brown [New York] vs audio [NY]) |
+| 2026-12-08 | `#330` | `#409` | #409 Jason Flom with Terry Ceasor | `gemini-3.6-flash` | LOW_WPM (45 wpm — 1696 words for 37.8m audio); ABRUPT_TRANSCRIPT_END ('...e, "Don't worry, your son's going to be fine." And I'm like,') |
+| 2026-12-08 | `#332` | `#407` | #407 Jason Flom with Jerome Dixon | `gemini-3.6-flash` | LOW_WPM (70 wpm — 2738 words for 39.1m audio); ABRUPT_TRANSCRIPT_END ('...ying like, "Yes." And then it's like another full paragraph,') |
+| 2026-12-09 | `#342` | `#397` | #397 Guest Host Kemba Smith with Leon Benson | `gemini-3.6-flash` | LOW_WPM (54 wpm — 2393 words for 44.5m audio); ABRUPT_TRANSCRIPT_END ('...anBuskirk, and they was interrogating me. They told me like,') |
+| 2026-12-09 | `#360` | `#378` | #378 Wrongful Conviction: False Confessions - Hamid Hayat | `gemini-3.8-flash` | POSSIBLE_HOMONYM_STATE_MISMATCH (linked ID #1718 Hamid Hayat [Fed-CA] vs audio [California]) |
+| 2026-12-09 | `#367` | `#368` | #368 Wrongful Conviction: False Confessions - Birmingham Six | `gemini-3.8-flash` | POSSIBLE_HOMONYM_STATE_MISMATCH (linked ID #3850 John Walker [New York] vs audio [England]) |
+| 2026-12-10 | `#381` | `#357` | #357 Jason Flom with Jennifer Del Prete | `gemini-3.6-flash` | LOW_WPM (74 wpm — 3188 words for 43.3m audio); ABRUPT_TRANSCRIPT_END ('... of I.Z.'s condition, he wrote in his autopsy report, quote,') |
+| 2026-12-10 | `#392` | `#345` | #345 Maggie Freleng with James Richardson | `gemini-3.6-flash` | POSSIBLE_HOMONYM_STATE_MISMATCH (linked ID #182 James Richardson [Florida] vs audio [North Carolina]) |
+| 2026-12-11 | `#404` | `#602` | #602 Jason Flom with Harold "House" Moore | `gemini-3.6-flash` | ABRUPT_TRANSCRIPT_END ('...Right? Okay. Great. So the next album sold 1500. We're like,') |
+| 2026-12-11 | `#410` | `#330` | #330 Jason Flom with Tysheem Crocker | `gemini-3.6-flash` | POSSIBLE_HOMONYM_STATE_MISMATCH (linked ID #4597 Tysheem Crocker [PA] vs audio [Pennsylvania]) |
+| 2026-12-12 | `#440` | `#308` | #308 Guest Host Amanda Knox with Heidi Fero | `gemini-3.6-flash` | LOW_WPM (23 wpm — 1470 words for 63.0m audio); ABRUPT_TRANSCRIPT_END ('...as distraught and not happy with the kids, and she was like,') |
+| 2026-12-12 | `#442` | `#297` | #297 Jason Flom with Gary Benloss | `gemini-3.6-flash` | LOW_WPM (55 wpm — 2994 words for 54.3m audio); ABRUPT_TRANSCRIPT_END ('... said, "People are saying that you killed this guy." I said,') |
+| 2026-12-12 | `#448` | `#291` | #291 Jason Flom with Clarence Harrison | `gemini-3.6-flash` | LOW_WPM (46 wpm — 1919 words for 41.4m audio); ABRUPT_TRANSCRIPT_END ('...d if they want to, they'll let you know like that." He said,') |
+| 2026-12-12 | `#451` | `#288` | #288 Jason Flom with Ken Middleton | `gemini-3.6-flash` | LOW_WPM (55 wpm — 2727 words for 49.6m audio); ABRUPT_TRANSCRIPT_END ('...end quote, followed by another gob of white-out and the word') |
+| 2026-12-12 | `#454` | `#285` | #285 Maggie Freleng with Tammy Poole | `gemini-3.6-flash` | ABRUPT_TRANSCRIPT_END ('...led upward into Michael's head. In Dr. Downs's words, quote,') |
+| 2026-12-13 | `#473` | `#326` | #326 Jason Flom with Octavius Williams | `gemini-3.6-flash` | LOW_WPM (53 wpm — 1750 words for 33.1m audio); ABRUPT_TRANSCRIPT_END ('... the party. The victim had identified the shooter as, quote,') |
+| 2026-12-13 | `#486` | `#254` | #254 Jason Flom with Chris Ochoa | `gemini-3.6-flash` | LOW_WPM (26 wpm — 1283 words for 49.3m audio); ABRUPT_TRANSCRIPT_END ('...and down, I mean he looks from head to toe, and he tells me,') |
+| 2026-12-13 | `#492` | `#248` | #248 Jason Flom with Ken Middleton | `gemini-3.6-flash` | LOW_WPM (50 wpm — 2437 words for 48.3m audio); ABRUPT_TRANSCRIPT_END ('...ame handwriting. Okay, get ready for this. It states, quote,') |
+| 2026-12-15 | `#510` | `#235` | #235 Jason Flom with Amanda Brumfield | `gemini-3.6-flash` | LOW_WPM (100 wpm — 3582 words for 35.6m audio); ABRUPT_TRANSCRIPT_END ('...al Day weekend. Right. And I'm sure the inference there was,') |
+| 2026-12-15 | `#523` | `#216` | #216 Jason Flom with James King | `gemini-3.6-flash` | LOW_WPM (67 wpm — 2668 words for 39.6m audio); ABRUPT_TRANSCRIPT_END ('...it up, and maybe then also washed it." And the officer says,') |
+| 2026-12-16 | `#531` | `#208` | #208 Wrongful Conviction Podcasts PSA - What to Do When Stopped by the Police (Cooperating) | `gemini-3.6-flash` | ZERO_INDIVIDUALS |
+| 2026-12-16 | `#533` | `#206` | #206 Wrongful Conviction Podcasts PSA - What to Do When Stopped by the Police (Immigration Status) | `gemini-3.6-flash` | ZERO_INDIVIDUALS; ZERO_FACTORS |
+| 2026-12-16 | `#535` | `#204` | #204 Wrongful Conviction Podcasts PSA - What to Do When Stopped by the Police (On a Jury - Deliberation) | `gemini-3.6-flash` | ZERO_INDIVIDUALS; ZERO_FACTORS |
+| 2026-12-16 | `#537` | `#202` | #202 Wrongful Conviction Podcasts PSA - What to Do When Stopped by the Police (On a Jury - Trial) | `gemini-3.6-flash` | ZERO_INDIVIDUALS |
+| 2026-12-16 | `#539` | `#200` | #200 Wrongful Conviction Podcasts PSA - What to Do When Stopped by the Police (Routine Traffic Stop) | `gemini-3.6-flash` | ZERO_INDIVIDUALS; ZERO_FACTORS |
+| 2026-12-16 | `#541` | `#198` | #198 Wrongful Conviction Podcasts PSA - What to Do When Stopped by the Police (Routine Foot Stop) | `gemini-3.6-flash` | ZERO_INDIVIDUALS; ZERO_FACTORS |
+| 2026-12-16 | `#544` | `#195` | #195 Wrongful Conviction Podcasts PSA - What to Do When Stopped by the Police (Home Search Warrant) | `gemini-3.6-flash` | ZERO_INDIVIDUALS; ZERO_FACTORS |
