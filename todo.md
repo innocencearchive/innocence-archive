@@ -107,8 +107,9 @@
 - [ ] **Films, Documentaries & Video Media**:
   - [ ] Review and add leads from `docs/media/new_films.txt` (TCADP list, NYT videos, TED talks) via `/admin/film/add`.
   - [x] **YouTube Data API v3 Integration (`YOUTUBE_API_KEY`)**: Added YouTube URL lookup, search, discovery, Not Relevant dismissal, and embedded player support in `/admin/film/add` and `FilmPage.jsx`.
-- [ ] **Organizations**:
-  - [ ] Review `docs/organizations/` for gaps across US state and international innocence projects, legal advocacy, Conviction Integrity Units, post-exoneration support, policy reform, and university clinics, and add via `/admin`.
+- [ ] **Organizations & Conviction Integrity Units (CIUs)**:
+  - [ ] Verify, seed into the `Organization` table, and decide whether/how to list entries from [`docs/organizations/comprehensive_innocence_organizations_and_cius.md`](docs/organizations/comprehensive_innocence_organizations_and_cius.md) (US state & national Innocence Projects, ministries/non-network legal orgs, law school clinics, international projects, and DA/AG Conviction Integrity Units) on a dedicated public directory/resource page.
+  - [ ] Review remaining files in `docs/organizations/` for gaps across post-exoneration support and policy reform organizations, and add via `/admin`.
 - [ ] **Expanded Individuals (Active Claims & International Cases)**:
   - [ ] Document clear editorial criteria for `InnocenceClaimStrength` tiers (`OFFICIAL_RELIEF_NO_EXONERATION`, `STRONG_NEW_EVIDENCE`, `CREDIBLE_CLAIM`) and international miscarriages of justice (`caseLocationCountry`).
   - [ ] Begin adding and verifying active/strong-claim and international cases via `/admin`.
