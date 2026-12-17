@@ -33,6 +33,7 @@ import {
 import apiClient from '../apiClient';
 import { BRONZE_COLOR, BRONZE_BORDER } from '../components/themeconstants';
 import { NEWS_CATEGORIES, getNewsCategoryMeta, formatNewsDate } from '../components/newsConstants';
+import PipelineHeartbeatBanner from '../components/PipelineHeartbeatBanner';
 
 const EMPTY_FORM = {
   id: null,
@@ -56,8 +57,9 @@ function AdminNewsPage() {
   const [activeTab, setActiveTab] = useState('manage'); // manage | compose | feeds
   const [banner, setBanner] = useState(null); // { type: 'success'|'error', text }
 
-  // --- Shared Sources ---
+  // --- Shared Sources & Pipeline Heartbeat ---
   const [sources, setSources] = useState([]);
+  const [newsHeartbeat, setNewsHeartbeat] = useState(null);
 
   // --- Tab 1: Manage Articles ---
   const [articles, setArticles] = useState([]);
@@ -91,8 +93,12 @@ function AdminNewsPage() {
 
   const loadSources = async () => {
     try {
-      const res = await apiClient.get('/news/admin/sources');
-      setSources(res.data || []);
+      const [sourcesRes, hbRes] = await Promise.all([
+        apiClient.get('/news/admin/sources'),
+        apiClient.get('/news/admin/heartbeats').catch(() => ({ data: null })),
+      ]);
+      setSources(sourcesRes.data || []);
+      if (hbRes?.data) setNewsHeartbeat(hbRes.data);
     } catch (err) {
       console.error('Failed to load news sources:', err);
     }
@@ -1107,6 +1113,33 @@ function AdminNewsPage() {
         {/* ===================== TAB 3: RSS NEWS FEEDS & BULK JSON IMPORT ===================== */}
         {activeTab === 'feeds' && (
           <div className="space-y-6">
+            {/* Automated Daily News RSS Sync Heartbeat */}
+            <PipelineHeartbeatBanner
+              title="Daily News RSS Sync Heartbeat"
+              scheduleHint="GitHub Actions cron daily at 12:30 UTC (7:30 AM EST)"
+              heartbeatData={newsHeartbeat}
+              fallbackLastActivityAt={newsHeartbeat?.lastSourceCheckedAt}
+              fallbackLabel="Last RSS feed check"
+              staleHours={28}
+              unitLabel="new story/stories"
+              renderRunSummary={(run) => {
+                const d = run?.detailsJson || {};
+                const parts = [];
+                if (d.sourcesChecked !== undefined) {
+                  parts.push(
+                    `${d.sourcesChecked} active feed(s) checked${d.sourcesFailed ? ` (${d.sourcesFailed} failed)` : ''}`
+                  );
+                }
+                if (d.totalPublished !== undefined || d.totalDrafts !== undefined) {
+                  parts.push(`${d.totalPublished || 0} auto-published · ${d.totalDrafts || 0} draft(s)`);
+                }
+                if (d.totalLinked) {
+                  parts.push(`${d.totalLinked} individual link(s)`);
+                }
+                return parts.length > 0 ? parts.join(' · ') : null;
+              }}
+            />
+
             {/* Bulk JSON Upload Card */}
             <div className="bg-gray-800 border border-gray-700 rounded-xl p-5 flex flex-col md:flex-row md:items-center justify-between gap-4">
               <div className="space-y-1">

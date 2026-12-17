@@ -6,6 +6,7 @@ const express = require('express');
 const axios = require('axios');
 const { PrismaClient } = require('@prisma/client');
 const { authenticateToken, authorizeRole } = require('../middleware/authenticateToken');
+const { recordPipelineHeartbeat, getPipelineHeartbeats } = require('../utils/pipelineHeartbeats');
 
 const router = express.Router();
 const prisma = new PrismaClient();
@@ -980,9 +981,32 @@ router.post('/admin/sources/seed-defaults', requireAdmin, async (req, res) => {
   }
 });
 
+// GET /api/news/admin/heartbeats — Latest & recent NEWS_SYNC run heartbeats
+router.get('/admin/heartbeats', requireAdmin, async (req, res) => {
+  try {
+    const [hb, latestCheckedSource] = await Promise.all([
+      getPipelineHeartbeats(prisma, 'NEWS_SYNC', 12),
+      prisma.newsSource.findFirst({
+        where: { lastCheckedAt: { not: null } },
+        orderBy: { lastCheckedAt: 'desc' },
+        select: { lastCheckedAt: true, name: true },
+      }),
+    ]);
+    res.json({
+      ...hb,
+      lastSourceCheckedAt: latestCheckedSource?.lastCheckedAt || null,
+    });
+  } catch (error) {
+    console.error('Error loading news sync heartbeats:', error);
+    res.status(500).json({ message: 'Failed to load news sync heartbeats.', error: error.message });
+  }
+});
+
 // POST /api/news/admin/sources/sync-all — Automated or on-demand sync of all active RSS/WP-JSON feeds
 // Dedicated sources (Innocence Project) auto-publish; broader outlets only import wrongful-conviction-relevant stories as DRAFT.
 router.post('/admin/sources/sync-all', requireAdminOrIngestKey, async (req, res) => {
+  const startedAt = new Date();
+  const triggerSource = req.user?.email === 'news-sync-cron' ? 'scheduled_cron' : 'manual_admin';
   try {
     const activeSources = await prisma.newsSource.findMany({
       where: { isActive: true, feedUrl: { not: null } },
@@ -1052,16 +1076,78 @@ router.post('/admin/sources/sync-all', requireAdminOrIngestKey, async (req, res)
       summary.push(entry);
     }
 
+    const failedEntries = summary.filter((s) => s.error);
+    const sourcesFailed = failedEntries.length;
+    const hbStatus =
+      activeSources.length > 0 && sourcesFailed === activeSources.length
+        ? 'FAILED'
+        : sourcesFailed > 0
+          ? 'PARTIAL'
+          : totalCreated > 0
+            ? 'SUCCESS'
+            : 'NO_NEW_ITEMS';
+    const exitReason =
+      sourcesFailed > 0
+        ? `${sourcesFailed}/${activeSources.length} feed(s) failed`
+        : totalCreated > 0
+          ? 'completed'
+          : 'up_to_date';
+    const errorMsg = failedEntries.length
+      ? failedEntries.map((f) => `${f.source}: ${f.error}`).join('; ')
+      : null;
+
+    let recordedHb = null;
+    try {
+      recordedHb = await recordPipelineHeartbeat(prisma, {
+        pipeline: 'NEWS_SYNC',
+        status: hbStatus,
+        triggerSource,
+        startedAt,
+        finishedAt: new Date(),
+        processedCount: totalCreated,
+        flaggedCount: totalDrafts,
+        exitReason,
+        lastError: errorMsg,
+        details: {
+          sourcesChecked: activeSources.length,
+          sourcesFailed,
+          totalPublished,
+          totalDrafts,
+          totalLinked,
+          failedSources: failedEntries.map((f) => ({ source: f.source, error: f.error })),
+        },
+      });
+    } catch (hbErr) {
+      console.warn('Failed to record NEWS_SYNC heartbeat:', hbErr.message);
+    }
+
     res.json({
       sourcesChecked: activeSources.length,
+      sourcesFailed,
       totalCreated,
       totalPublished,
       totalDrafts,
       totalLinked,
       summary,
+      heartbeat: recordedHb,
     });
   } catch (error) {
     console.error('Error syncing all news feeds:', error);
+    try {
+      await recordPipelineHeartbeat(prisma, {
+        pipeline: 'NEWS_SYNC',
+        status: 'FAILED',
+        triggerSource,
+        startedAt,
+        finishedAt: new Date(),
+        processedCount: 0,
+        flaggedCount: 0,
+        exitReason: 'fatal_error',
+        lastError: error.message,
+      });
+    } catch (hbErr) {
+      console.warn('Failed to record fatal NEWS_SYNC heartbeat:', hbErr.message);
+    }
     res.status(500).json({ message: 'Failed to sync all news feeds.', error: error.message });
   }
 });

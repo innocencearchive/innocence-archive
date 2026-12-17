@@ -14,6 +14,7 @@ const path = require('path');
 const axios = require('axios');
 const { PrismaClient } = require('@prisma/client');
 const { authenticateToken, authorizeRole } = require('../middleware/authenticateToken');
+const { getPipelineHeartbeats } = require('../utils/pipelineHeartbeats');
 
 const router = express.Router();
 const prisma = new PrismaClient();
@@ -911,7 +912,7 @@ router.get('/podcasts', async (req, res) => {
       }
     }
 
-    const [series, recentEpisodes, totalUnverifiedEpisodes] = await Promise.all([
+    const [series, recentEpisodes, totalUnverifiedEpisodes, heartbeat] = await Promise.all([
       prisma.mediaWork.findMany({
         where: { workType: 'PODCAST_SERIES' },
         include: {
@@ -936,11 +937,14 @@ router.get('/podcasts', async (req, res) => {
       prisma.mediaItem.count({
         where: { itemMediaType: 'PODCAST_EPISODE', verificationStatus: { not: 'VERIFIED' } },
       }),
+      getPipelineHeartbeats(prisma, 'PODCAST_CAPTURE', 12),
     ]);
 
     res.json({
       configuredFeeds,
       totalUnverifiedEpisodes,
+      heartbeat,
+      lastEpisodeIngestedAt: recentEpisodes[0]?.createdAt || null,
       series: series.map((s) => ({
         id: s.id,
         title: s.title,

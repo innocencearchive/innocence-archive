@@ -29,6 +29,7 @@ import apiClient from '../apiClient';
 import { BRONZE_COLOR, BRONZE_BORDER } from '../components/themeconstants';
 import AdminRecordInspectorModal from '../components/AdminRecordInspectorModal';
 import AdminIndividualPicker from '../components/AdminIndividualPicker';
+import PipelineHeartbeatBanner from '../components/PipelineHeartbeatBanner';
 
 const EMPTY_PODCAST = {
   title: '',
@@ -398,6 +399,28 @@ function AdminPodcastsPage() {
             </button>
           </div>
         </div>
+
+        {/* Automated Daily Podcast Capture Heartbeat */}
+        <PipelineHeartbeatBanner
+          title="Daily Podcast Capture Heartbeat"
+          scheduleHint="Scheduled nightly at 10:30 PM"
+          heartbeatData={data.heartbeat}
+          fallbackLastActivityAt={data.lastEpisodeIngestedAt}
+          fallbackLabel="Last episode ingested"
+          staleHours={28}
+          unitLabel="episode(s)"
+          renderRunSummary={(run) => {
+            const d = run?.detailsJson || {};
+            const models = d.modelUsage && typeof d.modelUsage === 'object' ? Object.entries(d.modelUsage) : [];
+            const parts = [];
+            if (d.feedsChecked) parts.push(`${d.feedsChecked} RSS feeds checked`);
+            if (models.length > 0) {
+              parts.push(`Models: ${models.map(([m, c]) => `${m} (${c})`).join(', ')}`);
+            }
+            if (d.episodeErrors > 0) parts.push(`${d.episodeErrors} episode error(s)`);
+            return parts.length > 0 ? parts.join(' · ') : null;
+          }}
+        />
 
         {/* Tab Bar */}
         <div className="flex flex-wrap gap-2.5">

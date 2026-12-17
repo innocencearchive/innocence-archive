@@ -756,6 +756,20 @@ def process_episode(
     return ingest_res
 
 
+def send_run_heartbeat(api_base_url: str, ingest_key: str, payload: dict) -> None:
+    """Best-effort POST of run status & diagnostics to /api/admin/podcast-ingest/heartbeat."""
+    url = f"{api_base_url.rstrip('/')}/admin/podcast-ingest/heartbeat"
+    headers = {"X-Ingest-Key": ingest_key} if ingest_key else {}
+    try:
+        resp = requests.post(url, json=payload, headers=headers, timeout=20)
+        if resp.ok:
+            print(f"Heartbeat recorded ({payload.get('status')}, reason={payload.get('exitReason')}).")
+        else:
+            print(f"Warning: Heartbeat POST returned HTTP {resp.status_code}: {resp.text[:200]}")
+    except Exception as hb_err:
+        print(f"Warning: Could not send run heartbeat to {url}: {hb_err}")
+
+
 def main():
     load_dotenv(BASE_DIR / ".env")
     default_limit = int(os.environ.get("DAILY_CAPTURE_LIMIT", "40"))
@@ -767,48 +781,58 @@ def main():
     parser.add_argument("--refresh-existing", action="store_true", help="Allow refreshing already-ingested episodes (updates factors & tests dedup without overwriting verified fields).")
     args = parser.parse_args()
 
-    api_key = os.environ.get("GEMINI_API_KEY")
-    if not api_key:
-        raise RuntimeError("GEMINI_API_KEY is required in scripts/podcast_pipeline/.env")
-
-    if args.model.strip():
-        models_to_try = [args.model.strip()]
-    else:
-        primary_model = os.environ.get("GEMINI_MODEL", "gemini-3.6-flash").strip()
-        fallback_raw = os.environ.get(
-            "GEMINI_FALLBACK_MODELS",
-            os.environ.get("GEMINI_FALLBACK_MODEL", "gemini-3.6-flash,gemini-3.8-flash"),
-        )
-        fallback_list = [m.strip() for m in fallback_raw.split(",") if m.strip()]
-        models_to_try = [m for m in [primary_model, *fallback_list] if m]
-        # Preserve order, deduplicate
-        models_to_try = list(dict.fromkeys(models_to_try))
-    exhausted_models: set = set()
-    model_503_streaks: dict = {}
-    model_cooldowns: dict = {}
-    print(f"Model rotation order: {' -> '.join(models_to_try)}")
     api_base_url = os.environ.get("API_BASE_URL", "http://localhost:3001/api")
     ingest_key = os.environ.get("PODCAST_INGEST_KEY", "")
 
-    feeds = json.loads(FEEDS_FILE.read_text(encoding="utf-8"))
-    state = load_state()
-    remote_canonical_keys, remote_title_keys = (
-        (set(), set()) if args.refresh_existing else fetch_remote_processed(api_base_url, ingest_key)
-    )
-    client = genai.Client(
-        api_key=api_key,
-        http_options=types.HttpOptions(timeout=240_000),
-    )
-
+    run_started_at = datetime.now(timezone.utc)
     processed_count = 0
     flagged_count = 0
+    feeds_checked = 0
+    episode_error_count = 0
+    exit_reason = "up_to_date"
+    last_error_msg: Optional[str] = None
     model_usage_counts: dict = {}
-    consecutive_network_errors = 0
-    consecutive_503_errors = 0
+
     try:
+        api_key = os.environ.get("GEMINI_API_KEY")
+        if not api_key:
+            exit_reason = "missing_api_key"
+            last_error_msg = "GEMINI_API_KEY is required in scripts/podcast_pipeline/.env"
+            raise RuntimeError(last_error_msg)
+
+        if args.model.strip():
+            models_to_try = [args.model.strip()]
+        else:
+            primary_model = os.environ.get("GEMINI_MODEL", "gemini-3.6-flash").strip()
+            fallback_raw = os.environ.get(
+                "GEMINI_FALLBACK_MODELS",
+                os.environ.get("GEMINI_FALLBACK_MODEL", "gemini-3.6-flash,gemini-3.8-flash"),
+            )
+            fallback_list = [m.strip() for m in fallback_raw.split(",") if m.strip()]
+            models_to_try = [m for m in [primary_model, *fallback_list] if m]
+            # Preserve order, deduplicate
+            models_to_try = list(dict.fromkeys(models_to_try))
+        exhausted_models: set = set()
+        model_503_streaks: dict = {}
+        model_cooldowns: dict = {}
+        print(f"Model rotation order: {' -> '.join(models_to_try)}")
+
+        feeds = json.loads(FEEDS_FILE.read_text(encoding="utf-8"))
+        state = load_state()
+        remote_canonical_keys, remote_title_keys = (
+            (set(), set()) if args.refresh_existing else fetch_remote_processed(api_base_url, ingest_key)
+        )
+        client = genai.Client(
+            api_key=api_key,
+            http_options=types.HttpOptions(timeout=240_000),
+        )
+
+        consecutive_network_errors = 0
+        consecutive_503_errors = 0
         for feed_cfg in feeds:
             if not feed_cfg.get("active", True):
                 continue
+            feeds_checked += 1
             print(f"Checking feed: {feed_cfg['podcastTitle']} ({feed_cfg['rssUrl']})")
             feed_resp = requests.get(feed_cfg["rssUrl"], headers={"User-Agent": "InnocenceArchiveBot/1.0"}, timeout=30)
             if not feed_resp.ok:
@@ -822,6 +846,7 @@ def main():
             for entry in parsed.entries:
                 if processed_count >= args.limit:
                     print(f"Reached --limit {args.limit}. Stopping.")
+                    exit_reason = "reached_limit"
                     return
                 guid = entry.get("id") or entry.get("link") or entry.get("title")
                 if not guid:
@@ -897,29 +922,78 @@ def main():
                         time.sleep(args.delay)
                 except QuotaExhaustedError as qerr:
                     print(f"  Stopping run cleanly due to Gemini quota limit: {qerr}")
+                    exit_reason = "quota_exhausted"
+                    last_error_msg = str(qerr)[:500]
                     return
                 except ServiceUnavailableError as serr:
                     print(f"  Error processing '{entry.get('title')}': {serr}")
+                    episode_error_count += 1
+                    last_error_msg = str(serr)[:500]
                     consecutive_503_errors += 1
                     if consecutive_503_errors >= 2:
                         print("  Aborting run cleanly after 2 consecutive 503/unavailable episodes to preserve daily quota.")
+                        exit_reason = "service_unavailable_503"
                         return
                 except Exception as err:
                     print(f"  Error processing '{entry.get('title')}': {err}")
                     err_text = str(err)
+                    episode_error_count += 1
+                    last_error_msg = err_text[:500]
                     if any(tok in err_text for tok in ("403", "PERMISSION_DENIED", "API_KEY_INVALID", "reported as leaked")):
                         print("  Aborting run immediately: Gemini API key was rejected (403/invalid/leaked). Update GEMINI_API_KEY in scripts/podcast_pipeline/.env and retry.")
+                        exit_reason = "api_key_rejected"
                         return
                     if is_network_offline_error(err):
                         consecutive_network_errors += 1
                         if consecutive_network_errors >= 3:
                             print("  Aborting run cleanly after 3 consecutive network/offline errors.")
+                            exit_reason = "network_offline"
                             return
                     else:
                         consecutive_network_errors = 0
+    except Exception as outer_err:
+        if exit_reason in ("up_to_date", "reached_limit"):
+            exit_reason = "unexpected_error"
+        if not last_error_msg:
+            last_error_msg = str(outer_err)[:500]
+        raise
     finally:
         by_model = ", ".join(f"{m}={c}" for m, c in model_usage_counts.items()) or "none"
         print(f"Run summary: {processed_count} episode(s) processed | By model: {by_model} | Flagged for review: {flagged_count}")
+        if not args.dry_run:
+            finished_at = datetime.now(timezone.utc)
+            duration_sec = max(0, int((finished_at - run_started_at).total_seconds()))
+            if processed_count > 0:
+                run_status = (
+                    "SUCCESS"
+                    if exit_reason in ("up_to_date", "reached_limit") and episode_error_count == 0
+                    else "PARTIAL"
+                )
+            else:
+                run_status = (
+                    "NO_NEW_ITEMS"
+                    if exit_reason == "up_to_date" and episode_error_count == 0
+                    else "FAILED"
+                )
+            send_run_heartbeat(
+                api_base_url=api_base_url,
+                ingest_key=ingest_key,
+                payload={
+                    "status": run_status,
+                    "triggerSource": "scheduled_task",
+                    "startedAt": run_started_at.isoformat(),
+                    "finishedAt": finished_at.isoformat(),
+                    "durationSeconds": duration_sec,
+                    "processedCount": processed_count,
+                    "flaggedCount": flagged_count,
+                    "exitReason": exit_reason,
+                    "lastError": last_error_msg,
+                    "modelUsage": model_usage_counts,
+                    "feedsChecked": feeds_checked,
+                    "episodeErrors": episode_error_count,
+                    "limit": args.limit,
+                },
+            )
 
 
 if __name__ == "__main__":

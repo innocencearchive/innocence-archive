@@ -2,6 +2,7 @@
 const express = require('express');
 const { PrismaClient } = require('@prisma/client');
 const { authenticateToken, authorizeRole } = require('../middleware/authenticateToken');
+const { recordPipelineHeartbeat, getPipelineHeartbeats } = require('../utils/pipelineHeartbeats');
 
 const router = express.Router();
 const prisma = new PrismaClient();
@@ -12,6 +13,7 @@ router.use((req, res, next) => {
   if (
     (req.path === '/podcast-ingest' ||
       req.path === '/podcast-ingest/processed' ||
+      req.path === '/podcast-ingest/heartbeat' ||
       req.path === '/books/split-subtitles' ||
       req.path === '/mediaitems/clean-shadow-titles') &&
     ingestKey &&
@@ -265,12 +267,16 @@ router.get('/stats', async (req, res) => {
       crimeCategoriesTotal,
       groupsTotal,
       informationSourcesTotal,
+      podcastHb,
+      newsHb,
+      lastPodcastEp,
+      latestNewsSource,
     ] = await Promise.all([
       prisma.individual.count(),
       prisma.individual.count(unverifiedFilter),
       prisma.mediaWork.count(),
       prisma.mediaWork.count(unverifiedFilter),
-    prisma.mediaItem.count({ where: { itemMediaType: { notIn: SHADOW_CONTENT_ITEM_TYPES } } }),
+      prisma.mediaItem.count({ where: { itemMediaType: { notIn: SHADOW_CONTENT_ITEM_TYPES } } }),
       prisma.mediaItem.count({
         where: {
           verificationStatus: { not: 'VERIFIED' },
@@ -286,6 +292,18 @@ router.get('/stats', async (req, res) => {
       prisma.crimeCategory.count(),
       prisma.individualGroup.count(),
       prisma.informationSource.count(),
+      getPipelineHeartbeats(prisma, 'PODCAST_CAPTURE', 1),
+      getPipelineHeartbeats(prisma, 'NEWS_SYNC', 1),
+      prisma.mediaItem.findFirst({
+        where: { itemMediaType: 'PODCAST_EPISODE' },
+        orderBy: { createdAt: 'desc' },
+        select: { createdAt: true },
+      }),
+      prisma.newsSource.findFirst({
+        where: { lastCheckedAt: { not: null } },
+        orderBy: { lastCheckedAt: 'desc' },
+        select: { lastCheckedAt: true },
+      }),
     ]);
 
     res.json({
@@ -298,6 +316,12 @@ router.get('/stats', async (req, res) => {
       crimeCategories: { total: crimeCategoriesTotal },
       individualGroups: { total: groupsTotal },
       informationSources: { total: informationSourcesTotal },
+      heartbeats: {
+        podcast: podcastHb.latest,
+        lastPodcastEpisodeAt: lastPodcastEp?.createdAt || null,
+        news: newsHb.latest,
+        lastNewsFeedCheckedAt: latestNewsSource?.lastCheckedAt || null,
+      },
     });
   } catch (error) {
     handlePrismaError(res, error, 'stats');
@@ -1562,6 +1586,34 @@ router.delete('/individuals/:id/sourcelinks/:linkId', async (req, res) => {
     res.json({ message: 'Source link deleted.', id: linkId });
   } catch (error) {
     handlePrismaError(res, error, 'IndividualSourceLink');
+  }
+});
+
+// --- POST /api/admin/podcast-ingest/heartbeat ---
+// Records run completion, model usage, and exit reason from scripts/podcast_pipeline/daily_capture.py
+router.post('/podcast-ingest/heartbeat', async (req, res) => {
+  try {
+    const body = req.body || {};
+    const saved = await recordPipelineHeartbeat(prisma, {
+      pipeline: 'PODCAST_CAPTURE',
+      status: body.status || 'SUCCESS',
+      triggerSource: body.triggerSource || 'scheduled_task',
+      startedAt: body.startedAt,
+      finishedAt: body.finishedAt,
+      durationSeconds: body.durationSeconds,
+      processedCount: body.processedCount,
+      flaggedCount: body.flaggedCount,
+      exitReason: body.exitReason,
+      lastError: body.lastError,
+      details: body.details || {
+        modelUsage: body.modelUsage || {},
+        feedsChecked: body.feedsChecked ?? null,
+        limit: body.limit ?? null,
+      },
+    });
+    res.status(201).json({ recorded: true, heartbeat: saved });
+  } catch (error) {
+    handlePrismaError(res, error, 'podcast-ingest/heartbeat');
   }
 });
 

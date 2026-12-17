@@ -30,6 +30,11 @@ import {
   Newspaper,
 } from 'lucide-react';
 import { BRONZE_COLOR, BRONZE_BORDER } from '../components/themeconstants';
+import {
+  summarizePipelineHealth,
+  formatLocalDateTime,
+  formatExitReason,
+} from '../components/PipelineHeartbeatBanner';
 
 function AdminDashboardPage() {
   const { user } = useAuth();
@@ -180,6 +185,85 @@ function AdminDashboardPage() {
             </p>
           )}
         </div>
+
+        {/* Automated Pipelines Health Strip */}
+        {stats?.heartbeats && (
+          <section className="mb-8 grid grid-cols-1 md:grid-cols-2 gap-3">
+            {[
+              {
+                key: 'podcast',
+                label: 'Daily Podcast Capture',
+                to: '/admin/podcasts?tab=monitor',
+                icon: Radio,
+                latest: stats.heartbeats.podcast,
+                fallbackIso: stats.heartbeats.lastPodcastEpisodeAt,
+                fallbackText: 'Last episode ingested',
+                unit: 'episode(s)',
+              },
+              {
+                key: 'news',
+                label: 'Daily News RSS Sync',
+                to: '/admin/news',
+                icon: Newspaper,
+                latest: stats.heartbeats.news,
+                fallbackIso: stats.heartbeats.lastNewsFeedCheckedAt || null,
+                fallbackText: 'Last feed sync',
+                unit: 'story/stories',
+              },
+            ].map((item) => {
+              const Icon = item.icon;
+              const health = summarizePipelineHealth(item.latest, item.fallbackIso, 28);
+              const borderClass =
+                health.tone === 'red'
+                  ? 'border-red-700/70 bg-red-950/25 hover:border-red-500'
+                  : health.tone === 'amber'
+                    ? 'border-amber-600/60 bg-amber-950/25 hover:border-amber-500'
+                    : health.tone === 'emerald'
+                      ? 'border-emerald-700/50 bg-gray-800/90 hover:border-emerald-500/70'
+                      : 'border-gray-700 bg-gray-800/90 hover:border-amber-500/50';
+              const pillClass =
+                health.tone === 'red'
+                  ? 'bg-red-950/90 text-red-200 border-red-500/50'
+                  : health.tone === 'amber'
+                    ? 'bg-amber-950/90 text-amber-200 border-amber-500/50'
+                    : health.tone === 'emerald'
+                      ? 'bg-emerald-950/90 text-emerald-200 border-emerald-500/40'
+                      : 'bg-gray-900 text-gray-300 border-gray-600';
+              return (
+                <Link
+                  key={item.key}
+                  to={item.to}
+                  className={`p-3.5 rounded-lg border transition-colors flex items-start justify-between gap-3 ${borderClass}`}
+                >
+                  <div className="space-y-1 min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Icon size={16} className="text-amber-400 shrink-0" />
+                      <span className="text-sm font-semibold text-gray-100">{item.label}</span>
+                      <span className={`px-2 py-0.5 text-[10px] font-semibold rounded-full border ${pillClass}`}>
+                        {health.badge}
+                      </span>
+                    </div>
+                    <p className="text-xs text-gray-400 truncate">
+                      {item.latest ? (
+                        <>
+                          {formatLocalDateTime(item.latest.finishedAt)} ({health.ageText}) ·{' '}
+                          {item.latest.processedCount ?? 0} {item.unit}
+                          {item.latest.exitReason ? ` · ${formatExitReason(item.latest.exitReason)}` : ''}
+                        </>
+                      ) : item.fallbackIso ? (
+                        <>
+                          {item.fallbackText}: {formatLocalDateTime(item.fallbackIso)} ({health.ageText})
+                        </>
+                      ) : (
+                        'Awaiting first scheduled run heartbeat'
+                      )}
+                    </p>
+                  </div>
+                </Link>
+              );
+            })}
+          </section>
+        )}
 
         {/* 4-Stage Curation Workflow */}
         <section className="mb-12 space-y-6">
