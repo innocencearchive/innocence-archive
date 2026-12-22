@@ -104,7 +104,7 @@ function NewsHubPage() {
         <div className="border-b border-[#af7a56]/30 pb-6">
           <div className="flex items-center gap-3 mb-2">
             <Newspaper className={`w-7 h-7 ${BRONZE_COLOR}`} />
-            <h1 className={`text-3xl md:text-4xl font-serif uppercase tracking-wide ${LIGHT_BRONZE_COLOR}`}>
+            <h1 className={`text-3xl md:text-4xl font-serif tracking-wide ${LIGHT_BRONZE_COLOR}`}>
               Innocence Archive News Hub
             </h1>
           </div>

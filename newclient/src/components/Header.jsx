@@ -54,9 +54,9 @@ const Header = () => {
                             e.target.parentNode.insertBefore(placeholder, e.target);
                         }}
                     />
-                    {/* Site Title */}
-                    <span className={`${LOGO_FONT_CLASS} font-semibold tracking-wider ${LIGHT_BRONZE_COLOR} uppercase text-xl md:text-2xl`}>
-                        The Innocence Archive
+                    {/* Site Title (no `uppercase` class so Cinzel's native small-caps make "I" and "A" stand taller) */}
+                    <span className={`${LOGO_FONT_CLASS} font-semibold tracking-wider ${LIGHT_BRONZE_COLOR} text-xl md:text-2xl`}>
+                        the Innocence Archive
                     </span>
                 </Link>
 

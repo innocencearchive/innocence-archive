@@ -14,6 +14,13 @@
   --font-serif: "Cinzel", ui-serif, Georgia, Cambria, "Times New Roman", Times, serif;
   --font-heading: "Plus Jakarta Sans", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   --font-sans: "Source Sans 3", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+
+  /* Bump body & reading text tiers by ~1pt (+1.33px) to balance Source Sans 3's compact x-height
+   * without altering rem layout spacing or large display heading sizes. */
+  --text-xs: 0.825rem;   /* ~13.2px (up from 12px / 9pt -> ~10pt) */
+  --text-sm: 0.958rem;   /* ~15.3px (up from 14px / 10.5pt -> ~11.5pt) */
+  --text-base: 1.083rem; /* ~17.3px (up from 16px / 12pt -> 13pt) */
+  --text-lg: 1.208rem;   /* ~19.3px (up from 18px / 13.5pt -> ~14.5pt) */
 }
 
 @layer base {
@@ -29,6 +36,10 @@
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
     --vh: 1vh;
+  }
+
+  body {
+    font-size: var(--text-base);
   }
 
   h1,

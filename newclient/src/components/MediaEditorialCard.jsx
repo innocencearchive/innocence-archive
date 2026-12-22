@@ -115,7 +115,7 @@ function MediaEditorialCard({ result }) {
                 {result.name}
               </span>
             </div>
-            <span className="text-[9px] tracking-widest uppercase text-gray-400">
+            <span className="font-logo text-[9px] tracking-widest text-gray-400">
               Innocence Archive
             </span>
           </div>
