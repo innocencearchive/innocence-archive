@@ -8,7 +8,7 @@ import React, { useEffect, useState, useCallback } from 'react';
 import { Link } from 'react-router-dom';
 import { Search, BookOpen, ArrowRight, ChevronLeft, ChevronRight, Filter } from 'lucide-react';
 import apiClient from '../apiClient';
-import { BRONZE_COLOR, BRONZE_BORDER } from '../components/themeconstants';
+import { BRONZE_COLOR, BRONZE_BORDER, LIGHT_BRONZE_COLOR } from '../components/themeconstants';
 
 function UntoldStoriesPage() {
   const [items, setItems] = useState([]);
@@ -64,10 +64,10 @@ function UntoldStoriesPage() {
       <div className="max-w-6xl mx-auto space-y-8">
         {/* Header / Editorial Framing */}
         <header className={`border-b ${BRONZE_BORDER} pb-6 space-y-3`}>
-          <p className="text-xs uppercase tracking-[0.2em] text-amber-500 font-semibold">
+          <p className={`text-xs uppercase tracking-[0.2em] ${BRONZE_COLOR} font-semibold`}>
             The Innocence Archive · Research Callout
           </p>
-          <h1 className={`text-3xl md:text-5xl font-serif font-bold ${BRONZE_COLOR}`}>
+          <h1 className={`text-3xl md:text-5xl font-serif font-semibold tracking-wide uppercase ${LIGHT_BRONZE_COLOR}`}>
             Stories Yet to Be Told
           </h1>
           <p className="text-gray-300 max-w-3xl text-sm md:text-base leading-relaxed">
@@ -79,7 +79,7 @@ function UntoldStoriesPage() {
           </p>
           <div className="pt-1 text-xs text-gray-400">
             Currently documenting{' '}
-            <strong className="text-amber-400">{totalCount.toLocaleString()}</strong> untold{' '}
+            <strong className={LIGHT_BRONZE_COLOR}>{totalCount.toLocaleString()}</strong> untold{' '}
             {totalCount === 1 ? 'story' : 'stories'}
             {stateFilter ? ` in ${stateFilter}` : ''}.
           </div>
@@ -95,12 +95,12 @@ function UntoldStoriesPage() {
                 value={searchInput}
                 onChange={(e) => setSearchInput(e.target.value)}
                 placeholder="Search by name or state..."
-                className="w-full pl-9 pr-3 py-2 bg-gray-800 border border-gray-700 rounded text-sm text-gray-100 focus:outline-none focus:border-amber-500"
+                className="w-full pl-9 pr-3 py-2 bg-gray-800 border border-gray-700 rounded text-sm text-gray-100 focus:outline-none focus:border-[#af7a56]"
               />
             </div>
             <button
               type="submit"
-              className="px-4 py-2 bg-amber-600 hover:bg-amber-700 text-white rounded text-sm font-medium"
+              className={`px-4 py-2 border ${BRONZE_BORDER} ${LIGHT_BRONZE_COLOR} bg-[#af7a56]/15 hover:bg-[#af7a56] hover:text-black rounded text-sm font-semibold transition-colors`}
             >
               Search
             </button>
@@ -173,7 +173,7 @@ function UntoldStoriesPage() {
                         {person.isPublished ? (
                           <Link
                             to={`/profile/${person.id}`}
-                            className="text-amber-400 hover:text-amber-300 hover:underline inline-flex items-center gap-1"
+                            className={`${LIGHT_BRONZE_COLOR} hover:text-white hover:underline inline-flex items-center gap-1`}
                           >
                             {person.fullName}
                             <ArrowRight size={13} />
@@ -187,7 +187,7 @@ function UntoldStoriesPage() {
                       <td className="py-3 px-4 text-gray-300">
                         {person.exonerationOrReleaseYear || '—'}
                       </td>
-                      <td className="py-3 px-4 text-amber-300/90">{person.timeServed || '—'}</td>
+                      <td className={`py-3 px-4 ${LIGHT_BRONZE_COLOR}`}>{person.timeServed || '—'}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -226,7 +226,7 @@ function UntoldStoriesPage() {
 
         {/* Bottom Attribution Note */}
         <footer className="text-xs text-gray-500 flex items-start gap-2 pt-2">
-          <BookOpen size={15} className="shrink-0 mt-0.5 text-amber-500/70" />
+          <BookOpen size={15} className={`shrink-0 mt-0.5 ${BRONZE_COLOR}`} />
           <p>
             This index lists only basic public factual milestones (name, state, and years) for
             individuals without documented media coverage in our archive. Have a book, documentary,

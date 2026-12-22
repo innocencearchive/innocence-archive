@@ -10,6 +10,7 @@ import HowToUse from '../components/HowToUse';
 import MissionStatement from '../components/MissionStatement';
 import RecentUpdates from '../components/RecentUpdates';
 import HeroSection from '../components/HeroSection';
+import { BRONZE_COLOR, BRONZE_BORDER, LIGHT_BRONZE_COLOR } from '../components/themeconstants';
 // BrowseCollectionsBox is imported but will now be rendered *inside* HeroSection
 import BrowseCollectionsBox from '../components/BrowseCollectionsBox'; 
 
@@ -202,12 +203,12 @@ const HomePage = () => {
 
         {/* Stories Yet to Be Told Callout */}
         <div className="max-w-6xl mx-auto mb-16 md:mb-20 lg:mb-24">
-          <div className="bg-gradient-to-r from-gray-900 via-gray-900 to-amber-950/30 border border-amber-700/40 rounded-lg p-6 md:p-8 flex flex-col md:flex-row items-start md:items-center justify-between gap-6">
+          <div className="bg-gray-900/90 border border-[#af7a56]/40 rounded-lg p-6 md:p-8 flex flex-col md:flex-row items-start md:items-center justify-between gap-6">
             <div className="space-y-2 max-w-2xl">
-              <p className="text-xs uppercase tracking-[0.2em] text-amber-500 font-semibold">
+              <p className={`text-xs uppercase tracking-[0.2em] ${BRONZE_COLOR} font-semibold`}>
                 For Journalists, Filmmakers &amp; Researchers
               </p>
-              <h2 className="text-2xl md:text-3xl font-serif font-bold text-amber-400">
+              <h2 className={`text-2xl md:text-3xl font-serif font-semibold tracking-wide uppercase ${LIGHT_BRONZE_COLOR}`}>
                 Stories Yet to Be Told
               </h2>
               <p className="text-sm text-gray-300 leading-relaxed">
@@ -218,7 +219,7 @@ const HomePage = () => {
             </div>
             <Link
               to="/untold-stories"
-              className="shrink-0 px-6 py-3 bg-amber-600 hover:bg-amber-700 text-white font-semibold rounded-md text-sm transition-colors"
+              className={`shrink-0 px-5 py-2.5 border-2 ${BRONZE_BORDER} ${LIGHT_BRONZE_COLOR} hover:bg-[#af7a56] hover:text-black font-semibold rounded text-sm transition-colors duration-150`}
             >
               Explore Untold Stories →
             </Link>

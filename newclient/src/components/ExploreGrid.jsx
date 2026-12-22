@@ -43,7 +43,7 @@ const ExploreGrid = ({
         {/* Title: Centered */}
         <h2
           id="explore-title"
-          className={`text-xl sm:text-2xl md:text-3xl lg:text-4xl font-serif ${DARK_BRONZE_COLOR} uppercase mb-6 md:mb-8 lg:mb-10 text-center`} // Adjusted bottom margin
+          className={`text-xl sm:text-2xl md:text-3xl lg:text-4xl font-serif font-semibold tracking-wide ${DARK_BRONZE_COLOR} uppercase mb-6 md:mb-8 lg:mb-10 text-center`}
         >
           Explore the Archive
         </h2>

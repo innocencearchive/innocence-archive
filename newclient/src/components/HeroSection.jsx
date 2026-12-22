@@ -135,7 +135,7 @@ const HeroSection = () => {
                   {' · '}
                   <Link
                     to="/untold-stories"
-                    className="text-amber-400 hover:text-amber-300 hover:underline"
+                    className={`${LIGHT_BRONZE_COLOR} hover:text-white hover:underline`}
                   >
                     {scopeStats.untoldStories.toLocaleString()} untold stories →
                   </Link>
