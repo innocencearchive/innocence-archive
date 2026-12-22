@@ -6,8 +6,8 @@ import { Search, Newspaper } from 'lucide-react';
 // Import the logo image
 import smallLogo from '../assets/small_logo.png'; // Ensure this path is correct
 
-// Import color constants
-import { LIGHT_BRONZE_COLOR, BRONZE_COLOR, LIGHT_BRONZE_BORDER } from './themeconstants';
+// Import color & typography constants
+import { LIGHT_BRONZE_COLOR, BRONZE_COLOR, LIGHT_BRONZE_BORDER, LOGO_FONT_CLASS } from './themeconstants';
 
 /**
  * Header Component
@@ -55,7 +55,7 @@ const Header = () => {
                         }}
                     />
                     {/* Site Title */}
-                    <span className={`font-serif ${LIGHT_BRONZE_COLOR} uppercase text-xl md:text-2xl`}>
+                    <span className={`${LOGO_FONT_CLASS} font-semibold tracking-wider ${LIGHT_BRONZE_COLOR} uppercase text-xl md:text-2xl`}>
                         The Innocence Archive
                     </span>
                 </Link>

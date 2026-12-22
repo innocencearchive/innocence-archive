@@ -253,7 +253,7 @@ function NewsHubPage() {
                           href={story.url}
                           target="_blank"
                           rel="noopener noreferrer"
-                          className="group block text-base font-semibold text-gray-100 hover:text-[#edc4a3] leading-snug transition-colors"
+                          className="group block font-heading text-base font-semibold text-gray-100 hover:text-[#edc4a3] leading-snug transition-colors"
                         >
                           {story.headline}
                           <ExternalLink className="inline w-3.5 h-3.5 ml-1.5 text-gray-500 group-hover:text-[#edc4a3]" />
@@ -261,12 +261,12 @@ function NewsHubPage() {
                       ) : mediaPath ? (
                         <Link
                           to={mediaPath}
-                          className="block text-base font-semibold text-gray-100 hover:text-[#edc4a3] leading-snug transition-colors"
+                          className="block font-heading text-base font-semibold text-gray-100 hover:text-[#edc4a3] leading-snug transition-colors"
                         >
                           {story.headline}
                         </Link>
                       ) : (
-                        <h2 className="text-base font-semibold text-gray-100 leading-snug">
+                        <h2 className="font-heading text-base font-semibold text-gray-100 leading-snug">
                           {story.headline}
                         </h2>
                       )}

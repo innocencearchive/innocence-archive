@@ -241,7 +241,7 @@ const HeroSection = () => {
                           href={leadStory.url}
                           target="_blank"
                           rel="noopener noreferrer"
-                          className="group block text-[13px] font-semibold text-gray-100 hover:text-[#edc4a3] leading-snug line-clamp-2 transition-colors"
+                          className="group block font-heading text-[13px] font-semibold text-gray-100 hover:text-[#edc4a3] leading-snug line-clamp-2 transition-colors"
                         >
                           {leadStory.headline}
                           <ExternalLink className="inline w-3 h-3 ml-1 text-gray-500 group-hover:text-[#edc4a3]" />
@@ -249,12 +249,12 @@ const HeroSection = () => {
                       ) : mediaPath ? (
                         <Link
                           to={mediaPath}
-                          className="block text-[13px] font-semibold text-gray-100 hover:text-[#edc4a3] leading-snug line-clamp-2 transition-colors"
+                          className="block font-heading text-[13px] font-semibold text-gray-100 hover:text-[#edc4a3] leading-snug line-clamp-2 transition-colors"
                         >
                           {leadStory.headline}
                         </Link>
                       ) : (
-                        <h3 className="text-[13px] font-semibold text-gray-100 leading-snug line-clamp-2">
+                        <h3 className="font-heading text-[13px] font-semibold text-gray-100 leading-snug line-clamp-2">
                           {leadStory.headline}
                         </h3>
                       )}
@@ -331,19 +331,19 @@ const HeroSection = () => {
                                 href={story.url}
                                 target="_blank"
                                 rel="noopener noreferrer"
-                                className="text-xs font-medium text-gray-300 hover:text-[#edc4a3] leading-snug line-clamp-2 transition-colors"
+                                className="font-heading text-xs font-medium text-gray-300 hover:text-[#edc4a3] leading-snug line-clamp-2 transition-colors"
                               >
                                 {story.headline}
                               </a>
                             ) : mediaPath ? (
                               <Link
                                 to={mediaPath}
-                                className="text-xs font-medium text-gray-300 hover:text-[#edc4a3] leading-snug line-clamp-2 transition-colors"
+                                className="font-heading text-xs font-medium text-gray-300 hover:text-[#edc4a3] leading-snug line-clamp-2 transition-colors"
                               >
                                 {story.headline}
                               </Link>
                             ) : (
-                              <span className="text-xs font-medium text-gray-300 leading-snug line-clamp-2">
+                              <span className="font-heading text-xs font-medium text-gray-300 leading-snug line-clamp-2">
                                 {story.headline}
                               </span>
                             )}
