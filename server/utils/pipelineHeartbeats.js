@@ -54,6 +54,21 @@ async function recordPipelineHeartbeat(prisma, payload = {}) {
   const lastError = payload.lastError ? String(payload.lastError).trim().slice(0, 600) : null;
   const detailsJson = payload.details && typeof payload.details === 'object' ? JSON.stringify(payload.details) : null;
 
+  // Replace any interim RETRYING heartbeat from the same nightly session (matching startedAt)
+  // so live cooldown status is visible while sleeping without cluttering final run history.
+  if (validStartedAt) {
+    try {
+      await prisma.$executeRawUnsafe(
+        `DELETE FROM "pipeline_heartbeats"
+         WHERE "pipeline" = $1 AND "status" = 'RETRYING' AND "startedAt" = $2`,
+        pipeline,
+        validStartedAt
+      );
+    } catch (cleanErr) {
+      console.warn('Heartbeat interim cleanup warning:', cleanErr.message);
+    }
+  }
+
   const inserted = await prisma.$queryRawUnsafe(
     `INSERT INTO "pipeline_heartbeats"
       ("pipeline", "status", "triggerSource", "startedAt", "finishedAt", "durationSeconds",

@@ -1608,6 +1608,10 @@ router.post('/podcast-ingest/heartbeat', async (req, res) => {
       details: body.details || {
         modelUsage: body.modelUsage || {},
         feedsChecked: body.feedsChecked ?? null,
+        episodeErrors: body.episodeErrors ?? 0,
+        wavesUsed: body.wavesUsed ?? 1,
+        maxWaves: body.maxWaves ?? null,
+        nextRetryAt: body.nextRetryAt ?? null,
         limit: body.limit ?? null,
       },
     });

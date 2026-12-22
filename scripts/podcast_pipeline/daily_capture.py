@@ -14,7 +14,7 @@ import os
 import re
 import tempfile
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
 from enum import Enum
 from pathlib import Path
@@ -31,6 +31,7 @@ BASE_DIR = Path(__file__).resolve().parent
 REPO_ROOT = BASE_DIR.parent.parent
 FEEDS_FILE = BASE_DIR / "feeds.json"
 STATE_FILE = BASE_DIR / "state.json"
+LOCK_FILE = BASE_DIR / "daily_capture.lock"
 STAGED_DIR = BASE_DIR / "staged"
 PROMO_RESEARCH_MD = REPO_ROOT / "docs" / "media" / "podcasts" / "future_research_promos.md"
 REPAIRS_NEEDED_MD = REPO_ROOT / "docs" / "media" / "podcasts" / "podcast_repairs_needed.md"
@@ -534,6 +535,7 @@ def process_episode(
     client: genai.Client,
     models_to_try: List[str],
     exhausted_models: set,
+    daily_exhausted_models: set,
     model_503_streaks: dict,
     model_cooldowns: dict,
     feed_cfg: dict,
@@ -633,6 +635,7 @@ def process_episode(
                         if "PERDAY" in str(gen_err).upper() or "PER DAY" in str(gen_err).upper():
                             print(f"  {candidate_model} hit daily quota cap (429){quota_note}. Rotating to next model if available...")
                             exhausted_models.add(candidate_model)
+                            daily_exhausted_models.add(candidate_model)
                             break
                         if attempt == 0:
                             print(f"  {candidate_model} hit per-minute rate limit (429). Waiting 65s before one retry...")
@@ -756,6 +759,77 @@ def process_episode(
     return ingest_res
 
 
+def is_pid_alive(pid: int) -> bool:
+    """Return True if an OS process with the given PID is currently running."""
+    if pid <= 0:
+        return False
+    if os.name == "nt":
+        import ctypes
+
+        process_query_limited_information = 0x1000
+        still_active = 259
+        handle = ctypes.windll.kernel32.OpenProcess(process_query_limited_information, False, pid)
+        if not handle:
+            return False
+        try:
+            exit_code = ctypes.c_ulong()
+            if ctypes.windll.kernel32.GetExitCodeProcess(handle, ctypes.byref(exit_code)):
+                return exit_code.value == still_active
+            return False
+        finally:
+            ctypes.windll.kernel32.CloseHandle(handle)
+    try:
+        os.kill(pid, 0)
+        return True
+    except PermissionError:
+        return True
+    except OSError:
+        return False
+
+
+def acquire_process_lock(max_age_hours: int = 8) -> bool:
+    """Prevent overlapping scheduled/manual runs from processing the same episode simultaneously."""
+    if LOCK_FILE.exists():
+        try:
+            existing = json.loads(LOCK_FILE.read_text(encoding="utf-8"))
+            existing_pid = int(existing.get("pid") or 0)
+            started_str = existing.get("startedAt") or ""
+            is_fresh = True
+            if started_str:
+                try:
+                    started_dt = datetime.fromisoformat(started_str)
+                    age_hours = (datetime.now(timezone.utc) - started_dt).total_seconds() / 3600.0
+                    is_fresh = age_hours < max_age_hours
+                except Exception:
+                    is_fresh = True
+            if existing_pid and existing_pid != os.getpid() and is_fresh and is_pid_alive(existing_pid):
+                print(
+                    f"Another daily_capture.py instance (PID {existing_pid}, started {started_str}) "
+                    f"is still running. Skipping overlapping launch."
+                )
+                return False
+        except Exception:
+            pass
+    try:
+        LOCK_FILE.write_text(
+            json.dumps({"pid": os.getpid(), "startedAt": datetime.now(timezone.utc).isoformat()}),
+            encoding="utf-8",
+        )
+    except Exception as lock_err:
+        print(f"Warning: Could not write lockfile {LOCK_FILE}: {lock_err}")
+    return True
+
+
+def release_process_lock() -> None:
+    try:
+        if LOCK_FILE.exists():
+            existing = json.loads(LOCK_FILE.read_text(encoding="utf-8"))
+            if int(existing.get("pid") or 0) == os.getpid():
+                LOCK_FILE.unlink(missing_ok=True)
+    except Exception:
+        pass
+
+
 def send_run_heartbeat(api_base_url: str, ingest_key: str, payload: dict) -> None:
     """Best-effort POST of run status & diagnostics to /api/admin/podcast-ingest/heartbeat."""
     url = f"{api_base_url.rstrip('/')}/admin/podcast-ingest/heartbeat"
@@ -773,22 +847,43 @@ def send_run_heartbeat(api_base_url: str, ingest_key: str, payload: dict) -> Non
 def main():
     load_dotenv(BASE_DIR / ".env")
     default_limit = int(os.environ.get("DAILY_CAPTURE_LIMIT", "40"))
+    default_max_retries = int(os.environ.get("DAILY_CAPTURE_MAX_RETRIES", "4"))
+    default_retry_minutes = int(os.environ.get("DAILY_CAPTURE_RETRY_MINUTES", "30"))
+    default_cutoff_hour = int(os.environ.get("DAILY_CAPTURE_CUTOFF_HOUR", "2"))
+
     parser = argparse.ArgumentParser(description="Daily podcast capture & Gemini extraction.")
-    parser.add_argument("--limit", type=int, default=default_limit, help=f"Max new episodes to process per run (default: {default_limit}, or DAILY_CAPTURE_LIMIT in .env).")
+    parser.add_argument("--limit", type=int, default=default_limit, help=f"Max new episodes to process per nightly session (default: {default_limit}, or DAILY_CAPTURE_LIMIT in .env).")
     parser.add_argument("--delay", type=int, default=15, help="Seconds to pause between episodes for Free Tier TPM safety (default: 15).")
+    parser.add_argument("--max-retries", type=int, default=default_max_retries, help=f"Max 30-min retry waves after 503/transient outages (default: {default_max_retries}; 0 disables wave retries).")
+    parser.add_argument("--retry-wait-minutes", type=int, default=default_retry_minutes, help=f"Minutes to wait between retry waves after 2 consecutive 503s (default: {default_retry_minutes}).")
+    parser.add_argument("--cutoff-hour", type=int, default=default_cutoff_hour, help=f"Local clock hour (0-23) after which no new retry waves start, preventing spillover past Midnight PT / 3 AM ET quota reset (default: {default_cutoff_hour} = 2:00 AM).")
     parser.add_argument("--model", type=str, default="", help="Override GEMINI_MODEL for this run (disables fallback when explicitly set).")
     parser.add_argument("--dry-run", action="store_true", help="Save JSON locally to staged/ instead of posting to API.")
     parser.add_argument("--refresh-existing", action="store_true", help="Allow refreshing already-ingested episodes (updates factors & tests dedup without overwriting verified fields).")
     args = parser.parse_args()
 
+    if not args.dry_run and not acquire_process_lock():
+        return
+
     api_base_url = os.environ.get("API_BASE_URL", "http://localhost:3001/api")
     ingest_key = os.environ.get("PODCAST_INGEST_KEY", "")
 
     run_started_at = datetime.now(timezone.utc)
+    start_local = datetime.now().astimezone()
+    cutoff_hour = max(0, min(23, args.cutoff_hour))
+    cutoff_local = start_local.replace(hour=cutoff_hour, minute=0, second=0, microsecond=0)
+    if cutoff_local <= start_local:
+        cutoff_local += timedelta(days=1)
+
+    effective_max_retries = 0 if args.dry_run else max(0, args.max_retries)
+    total_max_waves = 1 + effective_max_retries
+
     processed_count = 0
     flagged_count = 0
     feeds_checked = 0
     episode_error_count = 0
+    unrecovered_error_count = 0
+    waves_used = 1
     exit_reason = "up_to_date"
     last_error_msg: Optional[str] = None
     model_usage_counts: dict = {}
@@ -812,10 +907,16 @@ def main():
             models_to_try = [m for m in [primary_model, *fallback_list] if m]
             # Preserve order, deduplicate
             models_to_try = list(dict.fromkeys(models_to_try))
-        exhausted_models: set = set()
+
+        daily_exhausted_models: set = set()
         model_503_streaks: dict = {}
         model_cooldowns: dict = {}
         print(f"Model rotation order: {' -> '.join(models_to_try)}")
+        if effective_max_retries > 0:
+            print(
+                f"Wave retry policy: up to {total_max_waves} waves ({args.retry_wait_minutes}m cooldown on 503/network outage, "
+                f"cutoff {cutoff_local.strftime('%Y-%m-%d %I:%M %p')})"
+            )
 
         feeds = json.loads(FEEDS_FILE.read_text(encoding="utf-8"))
         state = load_state()
@@ -827,130 +928,252 @@ def main():
             http_options=types.HttpOptions(timeout=240_000),
         )
 
-        consecutive_network_errors = 0
-        consecutive_503_errors = 0
-        for feed_cfg in feeds:
-            if not feed_cfg.get("active", True):
-                continue
-            feeds_checked += 1
-            print(f"Checking feed: {feed_cfg['podcastTitle']} ({feed_cfg['rssUrl']})")
-            feed_resp = requests.get(feed_cfg["rssUrl"], headers={"User-Agent": "InnocenceArchiveBot/1.0"}, timeout=30)
-            if not feed_resp.ok:
-                print(f"  Warning: RSS fetch failed with HTTP {feed_resp.status_code} for {feed_cfg['rssUrl']}")
-                continue
-            parsed = feedparser.parse(feed_resp.content)
-            if not parsed.entries:
-                print(f"  Warning: 0 entries parsed from {feed_cfg['rssUrl']}")
-                continue
+        for wave_num in range(1, total_max_waves + 1):
+            waves_used = wave_num
+            # Keep models that hit PERDAY quota excluded all night; allow per-minute 429s & 503 cooldowns a fresh slate.
+            exhausted_models = set(daily_exhausted_models)
+            model_503_streaks.clear()
+            model_cooldowns.clear()
+            consecutive_network_errors = 0
+            consecutive_503_errors = 0
+            wave_unrecovered_errors = 0
+            wave_feeds_checked = 0
+            wave_outcome = "up_to_date"
 
-            for entry in parsed.entries:
-                if processed_count >= args.limit:
-                    print(f"Reached --limit {args.limit}. Stopping.")
-                    exit_reason = "reached_limit"
-                    return
-                guid = entry.get("id") or entry.get("link") or entry.get("title")
-                if not guid:
+            if all(m in daily_exhausted_models for m in models_to_try):
+                exit_reason = "quota_exhausted"
+                break
+
+            if wave_num > 1:
+                print(
+                    f"\n=== Retry Wave {wave_num}/{total_max_waves} "
+                    f"(processed tonight: {processed_count}/{args.limit}) ==="
+                )
+
+            stop_wave = False
+            for feed_cfg in feeds:
+                if stop_wave:
+                    break
+                if not feed_cfg.get("active", True):
                     continue
-                ep_title = (entry.get("title") or "").strip()
-                canonical_key = compute_canonical_key(feed_cfg["podcastTitle"], entry)
-                title_key = f"{feed_cfg['podcastTitle'].strip().lower()}::{ep_title.lower()}"
-
-                if not args.refresh_existing and (
-                    guid in state["processed"]
-                    or canonical_key in remote_canonical_keys
-                    or title_key in remote_title_keys
-                ):
-                    continue
-
-                if is_promo_or_preview_episode(ep_title):
-                    print(f"Skipping promo/preview episode (logged to future_research_promos.md): {ep_title}")
-                    log_promo_for_future_research(
-                        podcast_title=feed_cfg["podcastTitle"],
-                        ep_title=ep_title,
-                        published=entry.get("published") or "",
-                        link=entry.get("link") or get_mp3_url(entry) or "",
-                    )
-                    if not args.dry_run:
-                        state["processed"][guid] = {
-                            "podcast": feed_cfg["podcastTitle"],
-                            "title": ep_title,
-                            "skippedPromo": True,
-                            "processedAt": datetime.now(timezone.utc).isoformat(),
-                        }
-                        save_state(state)
-                    continue
-
-                print(f"Processing episode: {entry.get('title')}")
+                wave_feeds_checked += 1
+                print(f"Checking feed: {feed_cfg['podcastTitle']} ({feed_cfg['rssUrl']})")
                 try:
-                    res = process_episode(
-                        client=client,
-                        models_to_try=models_to_try,
-                        exhausted_models=exhausted_models,
-                        model_503_streaks=model_503_streaks,
-                        model_cooldowns=model_cooldowns,
-                        feed_cfg=feed_cfg,
-                        feed_link=parsed.feed.get("link", ""),
-                        entry=entry,
-                        dry_run=args.dry_run,
-                        refresh_existing=args.refresh_existing,
-                        api_base_url=api_base_url,
-                        ingest_key=ingest_key,
+                    feed_resp = requests.get(
+                        feed_cfg["rssUrl"],
+                        headers={"User-Agent": "InnocenceArchiveBot/1.0"},
+                        timeout=30,
                     )
-                    print(f"  Result: {res}")
-                    used_m = res.get("modelUsed") or "unknown"
-                    model_usage_counts[used_m] = model_usage_counts.get(used_m, 0) + 1
-                    review_flags = res.get("reviewFlags") or []
-                    if review_flags:
-                        flagged_count += 1
-                    consecutive_network_errors = 0
-                    consecutive_503_errors = 0
-                    if not args.dry_run:
-                        state_entry = {
-                            "podcast": feed_cfg["podcastTitle"],
-                            "title": entry.get("title"),
-                            "modelUsed": used_m,
-                            "processedAt": datetime.now(timezone.utc).isoformat(),
-                        }
-                        if review_flags:
-                            state_entry["needsReview"] = True
-                            state_entry["reviewFlags"] = review_flags
-                        state["processed"][guid] = state_entry
-                        save_state(state)
-                    processed_count += 1
-                    if processed_count < args.limit and args.delay > 0:
-                        print(f"  Pausing {args.delay}s before next episode...")
-                        time.sleep(args.delay)
-                except QuotaExhaustedError as qerr:
-                    print(f"  Stopping run cleanly due to Gemini quota limit: {qerr}")
-                    exit_reason = "quota_exhausted"
-                    last_error_msg = str(qerr)[:500]
-                    return
-                except ServiceUnavailableError as serr:
-                    print(f"  Error processing '{entry.get('title')}': {serr}")
-                    episode_error_count += 1
-                    last_error_msg = str(serr)[:500]
-                    consecutive_503_errors += 1
-                    if consecutive_503_errors >= 2:
-                        print("  Aborting run cleanly after 2 consecutive 503/unavailable episodes to preserve daily quota.")
-                        exit_reason = "service_unavailable_503"
-                        return
-                except Exception as err:
-                    print(f"  Error processing '{entry.get('title')}': {err}")
-                    err_text = str(err)
-                    episode_error_count += 1
-                    last_error_msg = err_text[:500]
-                    if any(tok in err_text for tok in ("403", "PERMISSION_DENIED", "API_KEY_INVALID", "reported as leaked")):
-                        print("  Aborting run immediately: Gemini API key was rejected (403/invalid/leaked). Update GEMINI_API_KEY in scripts/podcast_pipeline/.env and retry.")
-                        exit_reason = "api_key_rejected"
-                        return
-                    if is_network_offline_error(err):
+                except Exception as rss_err:
+                    print(f"  Warning: RSS fetch error for {feed_cfg['rssUrl']}: {rss_err}")
+                    if is_network_offline_error(rss_err):
                         consecutive_network_errors += 1
+                        last_error_msg = str(rss_err)[:500]
                         if consecutive_network_errors >= 3:
-                            print("  Aborting run cleanly after 3 consecutive network/offline errors.")
-                            exit_reason = "network_offline"
-                            return
-                    else:
+                            wave_outcome = "network_offline"
+                            stop_wave = True
+                            break
+                    continue
+
+                if not feed_resp.ok:
+                    print(f"  Warning: RSS fetch failed with HTTP {feed_resp.status_code} for {feed_cfg['rssUrl']}")
+                    continue
+                parsed = feedparser.parse(feed_resp.content)
+                if not parsed.entries:
+                    print(f"  Warning: 0 entries parsed from {feed_cfg['rssUrl']}")
+                    continue
+
+                for entry in parsed.entries:
+                    if processed_count >= args.limit:
+                        print(f"Reached --limit {args.limit}. Stopping.")
+                        wave_outcome = "reached_limit"
+                        stop_wave = True
+                        break
+                    guid = entry.get("id") or entry.get("link") or entry.get("title")
+                    if not guid:
+                        continue
+                    ep_title = (entry.get("title") or "").strip()
+                    canonical_key = compute_canonical_key(feed_cfg["podcastTitle"], entry)
+                    title_key = f"{feed_cfg['podcastTitle'].strip().lower()}::{ep_title.lower()}"
+
+                    if not args.refresh_existing and (
+                        guid in state["processed"]
+                        or canonical_key in remote_canonical_keys
+                        or title_key in remote_title_keys
+                    ):
+                        continue
+
+                    if is_promo_or_preview_episode(ep_title):
+                        print(f"Skipping promo/preview episode (logged to future_research_promos.md): {ep_title}")
+                        log_promo_for_future_research(
+                            podcast_title=feed_cfg["podcastTitle"],
+                            ep_title=ep_title,
+                            published=entry.get("published") or "",
+                            link=entry.get("link") or get_mp3_url(entry) or "",
+                        )
+                        if not args.dry_run:
+                            state["processed"][guid] = {
+                                "podcast": feed_cfg["podcastTitle"],
+                                "title": ep_title,
+                                "skippedPromo": True,
+                                "processedAt": datetime.now(timezone.utc).isoformat(),
+                            }
+                            save_state(state)
+                        continue
+
+                    print(f"Processing episode: {entry.get('title')}")
+                    try:
+                        res = process_episode(
+                            client=client,
+                            models_to_try=models_to_try,
+                            exhausted_models=exhausted_models,
+                            daily_exhausted_models=daily_exhausted_models,
+                            model_503_streaks=model_503_streaks,
+                            model_cooldowns=model_cooldowns,
+                            feed_cfg=feed_cfg,
+                            feed_link=parsed.feed.get("link", ""),
+                            entry=entry,
+                            dry_run=args.dry_run,
+                            refresh_existing=args.refresh_existing,
+                            api_base_url=api_base_url,
+                            ingest_key=ingest_key,
+                        )
+                        print(f"  Result: {res}")
+                        used_m = res.get("modelUsed") or "unknown"
+                        model_usage_counts[used_m] = model_usage_counts.get(used_m, 0) + 1
+                        review_flags = res.get("reviewFlags") or []
+                        if review_flags:
+                            flagged_count += 1
                         consecutive_network_errors = 0
+                        consecutive_503_errors = 0
+                        remote_canonical_keys.add(canonical_key)
+                        remote_title_keys.add(title_key)
+                        if not args.dry_run:
+                            state_entry = {
+                                "podcast": feed_cfg["podcastTitle"],
+                                "title": entry.get("title"),
+                                "modelUsed": used_m,
+                                "processedAt": datetime.now(timezone.utc).isoformat(),
+                            }
+                            if review_flags:
+                                state_entry["needsReview"] = True
+                                state_entry["reviewFlags"] = review_flags
+                            state["processed"][guid] = state_entry
+                            save_state(state)
+                        processed_count += 1
+                        if processed_count >= args.limit:
+                            print(f"Reached --limit {args.limit}. Stopping.")
+                            wave_outcome = "reached_limit"
+                            stop_wave = True
+                            break
+                        if args.delay > 0:
+                            print(f"  Pausing {args.delay}s before next episode...")
+                            time.sleep(args.delay)
+                    except QuotaExhaustedError as qerr:
+                        last_error_msg = str(qerr)[:500]
+                        if all(m in daily_exhausted_models for m in models_to_try):
+                            print(f"  All models hit daily Gemini quota cap; finishing for tonight: {qerr}")
+                            wave_outcome = "quota_exhausted"
+                        else:
+                            print(f"  Models hit temporary per-minute 429 rate limits in wave {wave_num}: {qerr}")
+                            wave_outcome = "rate_limited_429"
+                        stop_wave = True
+                        break
+                    except ServiceUnavailableError as serr:
+                        print(f"  Error processing '{entry.get('title')}': {serr}")
+                        episode_error_count += 1
+                        wave_unrecovered_errors += 1
+                        last_error_msg = str(serr)[:500]
+                        consecutive_503_errors += 1
+                        if consecutive_503_errors >= 2:
+                            print(
+                                f"  Pausing wave {wave_num} after 2 consecutive 503/unavailable episodes "
+                                f"to preserve daily quota."
+                            )
+                            wave_outcome = "service_unavailable_503"
+                            stop_wave = True
+                            break
+                    except Exception as err:
+                        print(f"  Error processing '{entry.get('title')}': {err}")
+                        err_text = str(err)
+                        episode_error_count += 1
+                        wave_unrecovered_errors += 1
+                        last_error_msg = err_text[:500]
+                        if any(tok in err_text for tok in ("403", "PERMISSION_DENIED", "API_KEY_INVALID", "reported as leaked")):
+                            print(
+                                "  Aborting run immediately: Gemini API key was rejected (403/invalid/leaked). "
+                                "Update GEMINI_API_KEY in scripts/podcast_pipeline/.env and retry."
+                            )
+                            wave_outcome = "api_key_rejected"
+                            stop_wave = True
+                            break
+                        if is_network_offline_error(err):
+                            consecutive_network_errors += 1
+                            if consecutive_network_errors >= 3:
+                                print(f"  Pausing wave {wave_num} after 3 consecutive network/offline errors.")
+                                wave_outcome = "network_offline"
+                                stop_wave = True
+                                break
+                        else:
+                            consecutive_network_errors = 0
+
+            feeds_checked = max(feeds_checked, wave_feeds_checked)
+            unrecovered_error_count = wave_unrecovered_errors
+            exit_reason = wave_outcome
+
+            # If this wave finished cleanly without errors, clear any transient error message from an earlier wave.
+            if wave_outcome in ("up_to_date", "reached_limit") and wave_unrecovered_errors == 0:
+                last_error_msg = None
+
+            # Terminal outcomes that should NEVER sleep & retry:
+            if wave_outcome in ("up_to_date", "reached_limit", "quota_exhausted", "api_key_rejected"):
+                break
+
+            # Retryable outcomes (service_unavailable_503, network_offline, rate_limited_429):
+            if wave_num >= total_max_waves:
+                print(f"Completed all {total_max_waves} configured wave(s). Stopping for tonight.")
+                break
+
+            now_local = datetime.now().astimezone()
+            resume_local = now_local + timedelta(minutes=args.retry_wait_minutes)
+            if resume_local >= cutoff_local:
+                print(
+                    f"Next retry at {resume_local.strftime('%I:%M %p')} would reach/pass the "
+                    f"{cutoff_local.strftime('%I:%M %p')} pre-reset cutoff. Stopping for tonight."
+                )
+                break
+
+            if not args.dry_run:
+                interim_now = datetime.now(timezone.utc)
+                send_run_heartbeat(
+                    api_base_url=api_base_url,
+                    ingest_key=ingest_key,
+                    payload={
+                        "status": "RETRYING",
+                        "triggerSource": "scheduled_task",
+                        "startedAt": run_started_at.isoformat(),
+                        "finishedAt": interim_now.isoformat(),
+                        "durationSeconds": max(0, int((interim_now - run_started_at).total_seconds())),
+                        "processedCount": processed_count,
+                        "flaggedCount": flagged_count,
+                        "exitReason": "waiting_retry_cooldown",
+                        "lastError": last_error_msg,
+                        "modelUsage": model_usage_counts,
+                        "feedsChecked": feeds_checked,
+                        "episodeErrors": episode_error_count,
+                        "wavesUsed": waves_used,
+                        "maxWaves": total_max_waves,
+                        "nextRetryAt": resume_local.isoformat(),
+                        "limit": args.limit,
+                    },
+                )
+
+            print(
+                f"Wave {wave_num}/{total_max_waves} paused ({wave_outcome}). "
+                f"Waiting {args.retry_wait_minutes} minutes until {resume_local.strftime('%I:%M %p')} "
+                f"before Wave {wave_num + 1}..."
+            )
+            time.sleep(max(1, args.retry_wait_minutes * 60))
     except Exception as outer_err:
         if exit_reason in ("up_to_date", "reached_limit"):
             exit_reason = "unexpected_error"
@@ -959,41 +1182,49 @@ def main():
         raise
     finally:
         by_model = ", ".join(f"{m}={c}" for m, c in model_usage_counts.items()) or "none"
-        print(f"Run summary: {processed_count} episode(s) processed | By model: {by_model} | Flagged for review: {flagged_count}")
+        print(
+            f"Run summary: {processed_count} episode(s) processed across {waves_used} wave(s) | "
+            f"By model: {by_model} | Flagged for review: {flagged_count} | Exit: {exit_reason}"
+        )
         if not args.dry_run:
-            finished_at = datetime.now(timezone.utc)
-            duration_sec = max(0, int((finished_at - run_started_at).total_seconds()))
-            if processed_count > 0:
-                run_status = (
-                    "SUCCESS"
-                    if exit_reason in ("up_to_date", "reached_limit") and episode_error_count == 0
-                    else "PARTIAL"
+            try:
+                finished_at = datetime.now(timezone.utc)
+                duration_sec = max(0, int((finished_at - run_started_at).total_seconds()))
+                if processed_count > 0:
+                    run_status = (
+                        "SUCCESS"
+                        if exit_reason in ("up_to_date", "reached_limit") and unrecovered_error_count == 0
+                        else "PARTIAL"
+                    )
+                else:
+                    run_status = (
+                        "NO_NEW_ITEMS"
+                        if exit_reason == "up_to_date" and unrecovered_error_count == 0
+                        else "FAILED"
+                    )
+                send_run_heartbeat(
+                    api_base_url=api_base_url,
+                    ingest_key=ingest_key,
+                    payload={
+                        "status": run_status,
+                        "triggerSource": "scheduled_task",
+                        "startedAt": run_started_at.isoformat(),
+                        "finishedAt": finished_at.isoformat(),
+                        "durationSeconds": duration_sec,
+                        "processedCount": processed_count,
+                        "flaggedCount": flagged_count,
+                        "exitReason": exit_reason,
+                        "lastError": last_error_msg,
+                        "modelUsage": model_usage_counts,
+                        "feedsChecked": feeds_checked,
+                        "episodeErrors": episode_error_count,
+                        "wavesUsed": waves_used,
+                        "maxWaves": total_max_waves,
+                        "limit": args.limit,
+                    },
                 )
-            else:
-                run_status = (
-                    "NO_NEW_ITEMS"
-                    if exit_reason == "up_to_date" and episode_error_count == 0
-                    else "FAILED"
-                )
-            send_run_heartbeat(
-                api_base_url=api_base_url,
-                ingest_key=ingest_key,
-                payload={
-                    "status": run_status,
-                    "triggerSource": "scheduled_task",
-                    "startedAt": run_started_at.isoformat(),
-                    "finishedAt": finished_at.isoformat(),
-                    "durationSeconds": duration_sec,
-                    "processedCount": processed_count,
-                    "flaggedCount": flagged_count,
-                    "exitReason": exit_reason,
-                    "lastError": last_error_msg,
-                    "modelUsage": model_usage_counts,
-                    "feedsChecked": feeds_checked,
-                    "episodeErrors": episode_error_count,
-                    "limit": args.limit,
-                },
-            )
+            finally:
+                release_process_lock()
 
 
 if __name__ == "__main__":

@@ -25,9 +25,12 @@ Checks `feeds.json` for new episodes, downloads the MP3 temporarily, uploads it 
 
 ## Daily Schedule (Windows Task Scheduler)
 
-1. Open **Task Scheduler** → **Create Basic Task** → Daily (e.g. 6:00 AM).
+1. Open **Task Scheduler** → **Create Basic Task** (or update your existing nightly task) → **Daily at 10:00 PM**.
 2. Action: **Start a program**
-   - Program/script: `python`
-   - Add arguments: `daily_capture.py --limit 5`
+   - Program/script: `C:\path\to\innocence-archive\scripts\podcast_pipeline\run_daily.bat`
    - Start in: `C:\path\to\innocence-archive\scripts\podcast_pipeline`
-3. Review newly staged episodes and individuals in `/admin` (filter by **Unverified only**).
+3. **Built-in 30-Minute Wave Retries:**
+   - If Gemini hits transient `503` overload (2 consecutive episodes) or a temporary network drop, `daily_capture.py` automatically pauses **30 minutes** and retries up to **4 additional waves** (5 waves total, stopping before the **2:00 AM** pre-reset cutoff so retries stay inside tonight's Midnight PT / 3:00 AM ET quota bucket).
+   - Once all models hit their daily `429` quota cap (`quota_exhausted`), `--limit` is reached, or all feeds are `up_to_date`, the script exits immediately without further retries.
+   - Optional CLI/env overrides: `--max-retries 4` (`DAILY_CAPTURE_MAX_RETRIES`), `--retry-wait-minutes 30` (`DAILY_CAPTURE_RETRY_MINUTES`), `--cutoff-hour 2` (`DAILY_CAPTURE_CUTOFF_HOUR`).
+4. Review run heartbeats and newly staged episodes in `/admin/podcasts`.

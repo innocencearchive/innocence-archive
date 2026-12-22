@@ -403,7 +403,7 @@ function AdminPodcastsPage() {
         {/* Automated Daily Podcast Capture Heartbeat */}
         <PipelineHeartbeatBanner
           title="Daily Podcast Capture Heartbeat"
-          scheduleHint="Scheduled nightly at 10:30 PM"
+          scheduleHint="Scheduled nightly at 10:00 PM (up to 4 x 30m auto-retries on 503 before 2:00 AM)"
           heartbeatData={data.heartbeat}
           fallbackLastActivityAt={data.lastEpisodeIngestedAt}
           fallbackLabel="Last episode ingested"
@@ -414,10 +414,19 @@ function AdminPodcastsPage() {
             const models = d.modelUsage && typeof d.modelUsage === 'object' ? Object.entries(d.modelUsage) : [];
             const parts = [];
             if (d.feedsChecked) parts.push(`${d.feedsChecked} RSS feeds checked`);
+            if (d.wavesUsed && d.wavesUsed > 1) {
+              parts.push(`${d.wavesUsed}${d.maxWaves ? `/${d.maxWaves}` : ''} waves used`);
+            }
+            if (run?.status === 'RETRYING' && d.nextRetryAt) {
+              const dt = new Date(d.nextRetryAt);
+              if (!Number.isNaN(dt.getTime())) {
+                parts.push(`Next retry at ${dt.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}`);
+              }
+            }
             if (models.length > 0) {
               parts.push(`Models: ${models.map(([m, c]) => `${m} (${c})`).join(', ')}`);
             }
-            if (d.episodeErrors > 0) parts.push(`${d.episodeErrors} episode error(s)`);
+            if (d.episodeErrors > 0) parts.push(`${d.episodeErrors} transient/episode error(s)`);
             return parts.length > 0 ? parts.join(' · ') : null;
           }}
         />

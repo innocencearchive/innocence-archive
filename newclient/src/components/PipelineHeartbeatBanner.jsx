@@ -17,10 +17,12 @@ const EXIT_REASON_LABELS = {
   up_to_date: 'All feeds up to date',
   reached_limit: 'Reached daily episode limit',
   quota_exhausted: 'Stopped cleanly: Gemini quota limit',
-  service_unavailable_503: 'Aborted after 2x Gemini 503 errors',
+  rate_limited_429: 'Paused after per-minute 429 rate limit',
+  service_unavailable_503: 'Stopped after 2x Gemini 503 errors',
+  waiting_retry_cooldown: 'Cooling down 30m before next retry wave',
   api_key_rejected: 'Aborted: Gemini API key rejected (403)',
   missing_api_key: 'Missing GEMINI_API_KEY',
-  network_offline: 'Aborted: network offline',
+  network_offline: 'Stopped: network offline',
   unexpected_error: 'Unhandled script error',
   completed: 'All active feeds checked',
   some_feeds_failed: 'Completed with feed error(s)',
@@ -116,6 +118,16 @@ export function summarizePipelineHealth(latest, fallbackIso, staleHours = 28) {
       ageHours,
     };
   }
+  if (status === 'RETRYING') {
+    return {
+      tone: 'amber',
+      badge: 'RETRYING AFTER 30M COOLDOWN',
+      refIso,
+      ageText: formatRelativeAge(refIso),
+      isStale: false,
+      ageHours,
+    };
+  }
   if (status === 'PARTIAL') {
     return {
       tone: 'amber',
@@ -178,7 +190,7 @@ function getToneClasses(tone) {
 function getRowStatusPill(status) {
   const s = String(status || '').toUpperCase();
   if (s === 'FAILED') return 'bg-red-950/80 text-red-200 border-red-600/50';
-  if (s === 'PARTIAL') return 'bg-amber-950/80 text-amber-200 border-amber-600/50';
+  if (s === 'PARTIAL' || s === 'RETRYING') return 'bg-amber-950/80 text-amber-200 border-amber-600/50';
   if (s === 'NO_NEW_ITEMS') return 'bg-sky-950/80 text-sky-200 border-sky-600/50';
   return 'bg-emerald-950/80 text-emerald-200 border-emerald-600/50';
 }

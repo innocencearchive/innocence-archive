@@ -4,6 +4,7 @@ server/backup/
 *.MP3
 **/env.copy
 scripts/podcast_pipeline/state.json
+scripts/podcast_pipeline/daily_capture.lock
 scripts/podcast_pipeline/staged/
 scripts/podcast_pipeline/logs/
 **/__pycache__/
