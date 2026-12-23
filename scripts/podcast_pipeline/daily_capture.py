@@ -302,6 +302,47 @@ class ContributingFactorCode(str, Enum):
     UNRELIABLE_WITNESS = "UNRELIABLE_WITNESS"
 
 
+class TranscriptCorrection(BaseModel):
+    wrong: str = Field(
+        description=(
+            "Exact misspelled proper noun, name, place, or legal term as it appears in the published "
+            "auto-transcript (e.g., 'Jamal Truelove', 'Sel Kuka', 'Alvin Kenner')."
+        )
+    )
+    right: str = Field(
+        description=(
+            "Exact corrected spelling verified against the RSS episode title or show notes "
+            "(e.g., 'Jamal Trulove', 'Seu Kuka', 'Alvin Kennard')."
+        )
+    )
+
+
+class PodcastTextExtraction(BaseModel):
+    episodeNumber: Optional[str] = None
+    hostOrNarrator: Optional[str] = None
+    focusOrTheme: Optional[str] = None
+    summaryNotes: str = Field(
+        description="Executive summary of the episode (1 paragraph, max 8 sentences) followed by key case details."
+    )
+    keyQuotes: Optional[str] = None
+    individuals: List[ExtractedIndividual] = Field(default_factory=list)
+    contributingFactors: List[ContributingFactorCode] = Field(
+        default_factory=list,
+        description="Select all applicable standardized ContributingFactorCode enum values from the 16-item list.",
+    )
+    organizations: List[ExtractedOrganization] = Field(default_factory=list)
+    involvedPersons: List[ExtractedInvolvedPerson] = Field(default_factory=list)
+    externalLinks: List[ExtractedLink] = Field(default_factory=list)
+    transcriptCorrections: List[TranscriptCorrection] = Field(
+        default_factory=list,
+        description=(
+            "List of exact spelling/name corrections comparing the published auto-transcript against the "
+            "RSS episode title and show notes. Only include genuine proper-noun/spelling errors where the "
+            "show notes or context clearly provide the right spelling."
+        ),
+    )
+
+
 class PodcastExtraction(BaseModel):
     episodeNumber: Optional[str] = None
     hostOrNarrator: Optional[str] = None
@@ -531,6 +572,118 @@ def fetch_remote_processed(api_base_url: str, ingest_key: str) -> tuple[set, set
     return set(), set()
 
 
+def _strip_subtitle_markup(text: str, fmt: str) -> str:
+    """Convert VTT/SRT subtitle text to plain paragraphs if a Podcasting 2.0 transcript is not text/plain."""
+    if "plain" in fmt:
+        return text.strip()
+    lines = []
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line or line.upper() == "WEBVTT" or line.isdigit() or "-->" in line:
+            continue
+        line = re.sub(r"<[^>]+>", "", line).strip()
+        if line:
+            lines.append(line)
+    return "\n".join(lines).strip()
+
+
+def fetch_published_transcript(feed_cfg: dict, entry) -> tuple[Optional[str], Optional[str]]:
+    """
+    Check for an already-published transcript before downloading any MP3 audio.
+    1. Omny Studio public transcript API (covers 100% of Wrongful Conviction & other Omny shows).
+    2. Podcasting 2.0 <podcast:transcript> RSS tag (for future non-Omny feeds).
+    Returns (transcript_text, source_label) or (None, None).
+    """
+    rss_url = feed_cfg.get("rssUrl", "")
+    omny_match = re.search(r"omnycontent\.com/d/playlist/([0-9a-f-]{36})/", rss_url, re.IGNORECASE)
+    clip_id = entry.get("omny_clipid")
+    if not clip_id:
+        mp3_url = get_mp3_url(entry) or ""
+        clip_m = re.search(r"/clips/[0-9a-f-]{36}/[0-9a-f-]{36}/([0-9a-f-]{36})/", mp3_url, re.IGNORECASE)
+        if clip_m:
+            clip_id = clip_m.group(1)
+
+    if omny_match and clip_id:
+        org_id = omny_match.group(1)
+        tr_url = f"https://api.omny.fm/orgs/{org_id}/clips/{clip_id}/transcript?format=Text"
+        try:
+            r = requests.get(tr_url, headers={"User-Agent": "InnocenceArchiveBot/1.0"}, timeout=20)
+            if r.ok:
+                text = (r.text or "").strip()
+                if len(text) >= 200:
+                    return text, "omny_published"
+        except Exception as err:
+            print(f"  Warning: Omny transcript check failed ({err}); will fall back to audio.")
+
+    # Podcasting 2.0 <podcast:transcript> support
+    raw_pt = entry.get("podcast_transcript")
+    pt_candidates = raw_pt if isinstance(raw_pt, list) else ([raw_pt] if isinstance(raw_pt, dict) else [])
+    for pt in pt_candidates:
+        if not isinstance(pt, dict):
+            continue
+        tr_url = (pt.get("url") or pt.get("href") or "").strip()
+        tr_type = (pt.get("type") or "").lower()
+        if not tr_url:
+            continue
+        if any(k in tr_type for k in ("plain", "vtt", "srt")) or tr_url.lower().endswith((".txt", ".vtt", ".srt")):
+            try:
+                r = requests.get(tr_url, headers={"User-Agent": "InnocenceArchiveBot/1.0"}, timeout=20)
+                if r.ok:
+                    text = _strip_subtitle_markup(r.text or "", tr_type or tr_url.lower())
+                    if len(text) >= 200:
+                        return text, "rss_transcript"
+            except Exception as err:
+                print(f"  Warning: RSS transcript fetch failed ({err}); will fall back to audio.")
+
+    return None, None
+
+
+def apply_transcript_corrections(
+    transcript: str,
+    corrections: List[TranscriptCorrection],
+) -> tuple[str, int, List[str]]:
+    """
+    Deterministically apply targeted proper-noun/spelling corrections identified by Gemini
+    when comparing an auto-generated transcript against the RSS show notes.
+    Returns (corrected_transcript, total_replacements, applied_descriptions).
+    """
+    if not transcript or not corrections:
+        return transcript, 0, []
+
+    seen_wrong = set()
+    cleaned: List[tuple[str, str]] = []
+    for item in corrections:
+        wrong = (item.wrong or "").strip()
+        right = (item.right or "").strip()
+        if not wrong or not right or wrong == right:
+            continue
+        if len(wrong) < 3 or len(wrong) > 80 or len(right) > 80:
+            continue
+        key = wrong.lower()
+        if key in seen_wrong:
+            continue
+        seen_wrong.add(key)
+        cleaned.append((wrong, right))
+
+    # Apply longest phrases first so full names supersede partial matches
+    cleaned.sort(key=lambda pair: len(pair[0]), reverse=True)
+
+    updated = transcript
+    total_replaced = 0
+    applied_log: List[str] = []
+    for wrong, right in cleaned:
+        pattern = re.compile(rf"(?<!\w){re.escape(wrong)}(?!\w)")
+        updated, count = pattern.subn(lambda _m, r=right: r, updated)
+        if count == 0:
+            ci_pattern = re.compile(rf"(?<!\w){re.escape(wrong)}(?!\w)", re.IGNORECASE)
+            updated, count = ci_pattern.subn(lambda _m, r=right: r, updated)
+        if count > 0:
+            total_replaced += count
+            applied_log.append(f"'{wrong}' -> '{right}' ({count}x)")
+
+    return updated, total_replaced, applied_log
+
+
 def process_episode(
     client: genai.Client,
     models_to_try: List[str],
@@ -548,20 +701,16 @@ def process_episode(
 ) -> dict:
     title = entry.get("title", "Untitled Episode").strip()
     description = entry.get("summary") or entry.get("description") or ""
-    mp3_url = get_mp3_url(entry)
-    if not mp3_url:
-        raise ValueError(f"No MP3 enclosure found for episode: {title}")
-
+    mp3_url = get_mp3_url(entry) or ""
     canonical_key = compute_canonical_key(feed_cfg["podcastTitle"], entry)
 
+    published_transcript, transcript_source = fetch_published_transcript(feed_cfg, entry)
+    use_published_transcript = bool(published_transcript)
+    if not use_published_transcript and not mp3_url:
+        raise ValueError(f"No published transcript or MP3 enclosure found for episode: {title}")
+
     factors_hint = ", ".join(c.value for c in ContributingFactorCode)
-    prompt = (
-        f"You are a professional research assistant for The Innocence Archive.\n"
-        f"Listen to the attached podcast audio and use the RSS metadata below to:\n"
-        f"1. First extract all structured case data (executive summary, key quotes, wrongfully convicted "
-        f"individuals, contributing factors, organizations, other involved persons, and mentioned external links).\n"
-        f"2. Then produce an accurate verbatim transcript of the episode content ONLY "
-        f"(omit all third-party sponsor ads, dynamic ad reads, and promos for other podcasts).\n"
+    common_rules = (
         f"3. For individuals and involvedPersons, ONLY include people whose actual first AND last names "
         f"are explicitly stated. Do NOT invent or use placeholders like 'Unknown' or 'N/A', and NEVER put "
         f"titles or ranks (e.g., 'Detective', 'Judge', 'Officer', 'Dr.', 'Attorney') in firstName or lastName. "
@@ -574,22 +723,64 @@ def process_episode(
         f"{factors_hint}.\n"
         f"5. For organizations, use full official organization names (e.g. 'New York City Police Department' "
         f"rather than 'NYPD') and avoid abbreviations or duplicates.\n"
-        f"Base all extracted facts strictly on the audio and RSS metadata.\n\n"
-        f"Podcast Series: {feed_cfg['podcastTitle']}\n"
-        f"Default Host: {feed_cfg.get('defaultHost', '')}\n"
-        f"RSS Episode Title: {title}\n"
-        f"RSS Episode Description:\n{description}\n"
     )
 
     temp_mp3 = None
     uploaded_file = None
+    corrections_applied = 0
     try:
-        print(f"  Downloading MP3: {mp3_url}")
-        temp_mp3 = download_temp_mp3(mp3_url)
+        if use_published_transcript:
+            print(
+                f"  Found published transcript ({transcript_source}, {len(published_transcript):,} chars). "
+                f"Skipping MP3 download & audio upload!"
+            )
+            prompt = (
+                f"You are a professional research assistant for The Innocence Archive.\n"
+                f"Compare the published auto-generated podcast transcript below against the official RSS "
+                f"episode title and show notes, and:\n"
+                f"1. Extract all structured case data (executive summary, key quotes, wrongfully convicted "
+                f"individuals, contributing factors, organizations, other involved persons, and mentioned external links). "
+                f"Treat the RSS episode title and show notes as ground truth for spelling of people's names, "
+                f"victims, organizations, and locations.\n"
+                f"2. Populate `transcriptCorrections` with exact spelling/phonetic error fixes where the "
+                f"auto-transcript misspelled a proper noun, name, place, or legal term compared to the RSS "
+                f"title/show notes (e.g., wrong='Jamal Truelove', right='Jamal Trulove'; wrong='Sel Kuka', "
+                f"right='Seu Kuka'). Copy `wrong` verbatim from the transcript and do NOT add minor punctuation "
+                f"or style edits.\n"
+                f"{common_rules}"
+                f"Base all extracted facts strictly on the transcript and RSS metadata.\n\n"
+                f"Podcast Series: {feed_cfg['podcastTitle']}\n"
+                f"Default Host: {feed_cfg.get('defaultHost', '')}\n"
+                f"RSS Episode Title: {title}\n"
+                f"RSS Episode Description / Show Notes:\n{description}\n\n"
+                f"Published Auto-Generated Transcript:\n{published_transcript}\n"
+            )
+            gen_contents = [prompt]
+            gen_schema = PodcastTextExtraction
+        else:
+            transcript_source = "gemini_audio"
+            prompt = (
+                f"You are a professional research assistant for The Innocence Archive.\n"
+                f"Listen to the attached podcast audio and use the RSS metadata below to:\n"
+                f"1. First extract all structured case data (executive summary, key quotes, wrongfully convicted "
+                f"individuals, contributing factors, organizations, other involved persons, and mentioned external links).\n"
+                f"2. Then produce an accurate verbatim transcript of the episode content ONLY "
+                f"(omit all third-party sponsor ads, dynamic ad reads, and promos for other podcasts).\n"
+                f"{common_rules}"
+                f"Base all extracted facts strictly on the audio and RSS metadata.\n\n"
+                f"Podcast Series: {feed_cfg['podcastTitle']}\n"
+                f"Default Host: {feed_cfg.get('defaultHost', '')}\n"
+                f"RSS Episode Title: {title}\n"
+                f"RSS Episode Description:\n{description}\n"
+            )
+            print(f"  No published transcript found. Downloading MP3: {mp3_url}")
+            temp_mp3 = download_temp_mp3(mp3_url)
 
-        print(f"  Uploading to Gemini File API...")
-        uploaded_file = client.files.upload(file=str(temp_mp3))
-        uploaded_file = wait_for_gemini_file(client, uploaded_file)
+            print(f"  Uploading to Gemini File API...")
+            uploaded_file = client.files.upload(file=str(temp_mp3))
+            uploaded_file = wait_for_gemini_file(client, uploaded_file)
+            gen_contents = [uploaded_file, prompt]
+            gen_schema = PodcastExtraction
 
         available_models = [m for m in models_to_try if m not in exhausted_models]
         if not available_models:
@@ -610,17 +801,18 @@ def process_episode(
         model_used = ""
         last_err = None
         all_quota_exhausted = True
+        action_label = "Correcting transcript & extracting" if use_published_transcript else "Transcribing & extracting"
         for candidate_model in ordered_candidates:
-            print(f"  Transcribing & extracting with {candidate_model}...")
+            print(f"  {action_label} with {candidate_model}...")
             model_had_503 = False
             for attempt in range(2):
                 try:
                     response = client.models.generate_content(
                         model=candidate_model,
-                        contents=[uploaded_file, prompt],
+                        contents=gen_contents,
                         config=types.GenerateContentConfig(
                             response_mime_type="application/json",
-                            response_schema=PodcastExtraction,
+                            response_schema=gen_schema,
                         ),
                     )
                     model_used = candidate_model
@@ -666,7 +858,20 @@ def process_episode(
             raise ServiceUnavailableError(
                 f"All configured Gemini models ({', '.join(models_to_try)}) unavailable: {last_err}"
             )
-        extracted = PodcastExtraction.model_validate_json(response.text)
+
+        if use_published_transcript:
+            extracted = PodcastTextExtraction.model_validate_json(response.text)
+            final_transcript, corrections_applied, applied_log = apply_transcript_corrections(
+                published_transcript or "",
+                extracted.transcriptCorrections,
+            )
+            if applied_log:
+                preview_log = ", ".join(applied_log[:8])
+                suffix = f" (+{len(applied_log) - 8} more)" if len(applied_log) > 8 else ""
+                print(f"  Applied {len(applied_log)} show-note correction(s) ({corrections_applied} total hits): {preview_log}{suffix}")
+        else:
+            extracted = PodcastExtraction.model_validate_json(response.text)
+            final_transcript = extracted.transcript
     finally:
         if uploaded_file is not None:
             try:
@@ -701,7 +906,7 @@ def process_episode(
         "focusOrTheme": extracted.focusOrTheme,
         "summaryNotes": extracted.summaryNotes,
         "keyQuotes": extracted.keyQuotes,
-        "transcript": extracted.transcript,
+        "transcript": final_transcript,
         "sourceUrl": resolve_episode_url(feed_cfg, feed_link, entry, mp3_url),
         "canonicalKey": canonical_key,
         "importBatchId": f"podcast-{datetime.now(timezone.utc).strftime('%Y-%m-%d')}",
@@ -724,7 +929,13 @@ def process_episode(
         print("\n--- DRY RUN JSON OUTPUT (transcript abbreviated) ---")
         print(json.dumps(preview, indent=2))
         print("--- END DRY RUN JSON OUTPUT ---\n")
-        dry_res = {"dry_run": True, "file": str(out_path), "modelUsed": model_used}
+        dry_res = {
+            "dry_run": True,
+            "file": str(out_path),
+            "modelUsed": model_used,
+            "transcriptSource": transcript_source,
+            "correctionsApplied": corrections_applied,
+        }
         issues = detect_quality_issues(payload, dry_res, api_base_url)
         if issues:
             dry_res["reviewFlags"] = issues
@@ -744,6 +955,8 @@ def process_episode(
         resp.raise_for_status()
     ingest_res = resp.json()
     ingest_res["modelUsed"] = model_used
+    ingest_res["transcriptSource"] = transcript_source
+    ingest_res["correctionsApplied"] = corrections_applied
     issues = detect_quality_issues(payload, ingest_res, api_base_url)
     if issues:
         ingest_res["reviewFlags"] = issues
