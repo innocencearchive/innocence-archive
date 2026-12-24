@@ -38,6 +38,16 @@ REPAIRS_NEEDED_MD = REPO_ROOT / "docs" / "media" / "podcasts" / "podcast_repairs
 
 RUNAWAY_LOOP_RE = re.compile(r"(.{15,100}?)\1{4,}", re.DOTALL)
 SENTENCE_END_RE = re.compile(r"""[.?!'")\]]$""")
+OUTRO_END_RE = re.compile(
+    r"(?:"
+    r"signal\s+(?:company|co\.?)\s+(?:number\s+one|no\.?\s*1)"
+    r"|lava\s+for\s+good"
+    r"|wrong(?:ful)?\s+conviction(?:\s+podcast)?"
+    r"|thanks?\s+(?:you\s+)?for\s+listening"
+    r"|rate\s+and\s+review"
+    r")\s*[.?!'\")\]]*$",
+    re.IGNORECASE,
+)
 
 PROMO_TITLE_RE = re.compile(
     r"(?:^\s*(?:introducing|trailer|teaser|preview|sneak\s+peek|bonus\s+preview)\b"
@@ -112,7 +122,7 @@ def detect_quality_issues(payload: dict, ingest_result: Optional[dict], api_base
                 issues.append(f"LOW_WPM ({wpm} wpm — {words} words for {dur_min:.1f}m audio)")
             elif wpm > 225:
                 issues.append(f"HIGH_WPM ({wpm} wpm — check for repetition)")
-        if not SENTENCE_END_RE.search(transcript):
+        if not SENTENCE_END_RE.search(transcript) and not OUTRO_END_RE.search(transcript[-150:]):
             tail = re.sub(r"\s+", " ", transcript[-60:])
             issues.append(f"ABRUPT_TRANSCRIPT_END ('...{tail}')")
         loop_m = RUNAWAY_LOOP_RE.search(transcript)
